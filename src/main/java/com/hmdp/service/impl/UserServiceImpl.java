@@ -1,7 +1,6 @@
 package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.core.bean.copier.CopyOptions;
 import cn.hutool.core.lang.UUID;
 import cn.hutool.core.util.RandomUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -19,7 +18,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import javax.servlet.http.HttpSession;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -35,7 +33,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
      * 发送手机验证码
      */
     @Override
-    public Result sendCode(String phone, HttpSession session) {
+    public Result sendCode(String phone) {
         // 校验手机号
         if (RegexUtils.isPhoneInvalid(phone)) {
             // 不符合，返回错误信息
@@ -61,7 +59,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
      * @param loginForm 登录参数，包含手机号、验证码；或者手机号、密码
      */
     @Override
-    public Result login(LoginFormDTO loginForm, HttpSession session) {
+    public Result login(LoginFormDTO loginForm) {
         // 校验手机号
         String phone = loginForm.getPhone();
         if (RegexUtils.isPhoneInvalid(phone)) {
@@ -92,13 +90,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         // 将User对象转为UserDTO再转为HashMap存储
         UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
-        Map<String, Object> userMap = BeanUtil.beanToMap(userDTO, new HashMap<>(),
-                CopyOptions.create()
-                        .setIgnoreNullValue(true)
-                        .setFieldValueEditor((fieldName, fieldValue) -> fieldValue.toString()));
+
+        Map<String, Object> map = new HashMap<>();
+        map.put("id", userDTO.getId().toString());
+        if (userDTO.getNickName() != null) {
+            map.put("nickName", userDTO.getNickName());
+        }
+        if (userDTO.getIcon() != null) {
+            map.put("icon", userDTO.getIcon());
+        }
 
         // 存储
-        stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY + token, userMap);
+        stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY + token, map);
 
         // 设置token有效期
         stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY + token, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
