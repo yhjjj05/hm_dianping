@@ -2,21 +2,6 @@
 
 基于 Spring Boot + Redis + MySQL 的本地生活点评平台，包含商户查询缓存、优惠券秒杀、达人探店、点赞关注与好友关注等模块。前端为 nginx 托管的静态页面。
 
-## 技术栈
-
-- Spring Boot 2.3.12 + MyBatis-Plus 3.4.3
-- MySQL 5.7 / Redis 6（Lettuce 连接池）
-- nginx 反向代理 + 静态资源
-
-## 端口
-
-| 服务 | 端口 |
-| --- | --- |
-| 前端（nginx） | 8080 |
-| 后端（Spring Boot） | 8081 |
-| MySQL | 3306 |
-| Redis | 6379 |
-
 ## 本地运行
 
 1. 导入数据库脚本 `src/main/resources/db/hmdp.sql`，库名 `hmdp`。
