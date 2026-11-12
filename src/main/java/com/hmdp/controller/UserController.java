@@ -1,6 +1,7 @@
 package com.hmdp.controller;
 
 
+import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.dto.LoginFormDTO;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
@@ -60,9 +61,14 @@ public class UserController {
 
     @GetMapping("/me")
     public Result me() {
-        // 获取当前登录的用户并返回
-        UserDTO user = UserHolder.getUser();
-        return Result.ok(user);
+        // 以数据库为准返回当前用户，避免返回登录时缓存在 Redis 中的旧资料
+        UserDTO current = UserHolder.getUser();
+        User user = userService.getById(current.getId());
+        if (user == null) {
+            return Result.fail("用户不存在");
+        }
+
+        return Result.ok(BeanUtil.copyProperties(user, UserDTO.class));
     }
 
 

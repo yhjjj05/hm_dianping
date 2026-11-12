@@ -29,9 +29,10 @@ public class RefreshTokenInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        String key = RedisConstants.LOGIN_USER_KEY + token;
+
         // 获取redis中的用户
-        Map<Object, Object> userMap = stringRedisTemplate.opsForHash()
-                .entries(RedisConstants.LOGIN_USER_KEY + token);
+        Map<Object, Object> userMap = stringRedisTemplate.opsForHash().entries(key);
 
         // 判断用户是否存在，不存在则拦截
         if (userMap.isEmpty()) {
@@ -44,8 +45,11 @@ public class RefreshTokenInterceptor implements HandlerInterceptor {
         // 存在则保存用户信息到ThreadLocal
         UserHolder.saveUser(userDTO);
 
-        // 刷新token有效期
-        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY + token, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
+        // 刷新token有效期：只在剩余时间不足阈值时才续期，避免每个请求都写 Redis
+        Long ttl = stringRedisTemplate.getExpire(key, TimeUnit.SECONDS);
+        if (ttl != null && ttl < RedisConstants.LOGIN_USER_REFRESH_THRESHOLD * 60) {
+            stringRedisTemplate.expire(key, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
+        }
 
         // 放行
         return true;
