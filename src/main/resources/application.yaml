@@ -9,6 +9,10 @@ spring:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
 mybatis-plus:
   type-aliases-package: com.hmdp.entity # 别名扫描包
+hmdp:
+  login:
+    # 是否在日志中输出验证码明文，仅开发环境开启，生产环境必须保持 false
+    code-log-enabled: false
 logging:
   level:
     com.hmdp: debug

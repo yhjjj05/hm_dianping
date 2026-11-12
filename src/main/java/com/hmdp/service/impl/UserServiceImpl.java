@@ -2,6 +2,7 @@ package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.lang.UUID;
+import cn.hutool.core.util.DesensitizedUtil;
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -16,7 +17,9 @@ import com.hmdp.utils.RegexUtils;
 import com.hmdp.utils.SystemConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -36,6 +39,12 @@ import java.util.concurrent.TimeUnit;
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IUserService {
 
     private final StringRedisTemplate stringRedisTemplate;
+
+    /**
+     * 是否在日志中输出验证码明文，仅开发环境开启（见 application-dev.yaml）
+     */
+    @Value("${hmdp.login.code-log-enabled:false}")
+    private boolean codeLogEnabled;
 
     /**
      * 校验并消费验证码，同时统计错误次数。
@@ -115,8 +124,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         // 重新发码时重置错误次数
         stringRedisTemplate.delete(RedisConstants.LOGIN_CODE_FAIL_KEY + phone);
 
-        // 发送验证码
-        log.debug("发送验证码成功，验证码：{}", code);
+        // 发送验证码；验证码明文仅在开发环境输出，避免生产日志泄露
+        log.debug("发送验证码成功，手机号：{}，验证码：{}",
+                DesensitizedUtil.mobilePhone(phone), codeLogEnabled ? code : "******");
 
         return Result.ok();
     }
@@ -161,7 +171,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         // 该用户不存在，创建新用户并保存
         if (user == null) {
-            user = createUserWithPhone(phone);
+            try {
+                user = createUserWithPhone(phone);
+            } catch (DuplicateKeyException e) {
+                // 并发下另一个请求已经创建了该用户，唯一索引拦下了本次插入，重新查询即可
+                user = query().eq("phone", phone).one();
+            }
         }
 
         // 保存用户信息到redis
