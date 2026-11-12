@@ -3,6 +3,7 @@ package com.hmdp.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.lang.UUID;
 import cn.hutool.core.util.RandomUtil;
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.LoginFormDTO;
 import com.hmdp.dto.Result;
@@ -15,10 +16,15 @@ import com.hmdp.utils.RegexUtils;
 import com.hmdp.utils.SystemConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -60,6 +66,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
                     "return -1",
             Long.class);
 
+
     /**
      * 发送手机验证码
      */
@@ -69,6 +76,34 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (RegexUtils.isPhoneInvalid(phone)) {
             // 不符合，返回错误信息
             return Result.fail("手机号格式错误");
+        }
+
+        // 同一手机号 60 秒内只允许发送一次，防止前端倒计时被绕过
+        Boolean acquired = stringRedisTemplate.opsForValue().setIfAbsent(
+                RedisConstants.LOGIN_CODE_COOLDOWN_KEY + phone,
+                "1",
+                RedisConstants.LOGIN_CODE_COOLDOWN_TTL,
+                TimeUnit.SECONDS);
+
+        if (Boolean.FALSE.equals(acquired)) {
+            return Result.fail("发送验证码过于频繁，请稍后再试");
+        }
+
+        // 每日发送次数上限，防止单个号码被长期轰炸
+        String dailyKey = RedisConstants.LOGIN_CODE_DAILY_KEY + phone;
+        Long dailyCount = stringRedisTemplate.opsForValue().increment(dailyKey);
+
+        if (dailyCount != null && dailyCount == 1L) {
+            // 首次发送时设置到次日零点过期
+            LocalDateTime now = LocalDateTime.now();
+            long seconds = Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).getSeconds();
+            stringRedisTemplate.expire(dailyKey, seconds, TimeUnit.SECONDS);
+        }
+
+        if (dailyCount != null && dailyCount > RedisConstants.LOGIN_CODE_DAILY_MAX) {
+            // 本次不发送，释放冷却，避免用户白白多等 60 秒
+            stringRedisTemplate.delete(RedisConstants.LOGIN_CODE_COOLDOWN_KEY + phone);
+            return Result.fail("今日验证码发送次数已达上限，请明天再试");
         }
 
         // 符合，生成验证码
@@ -145,11 +180,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
             map.put("icon", userDTO.getIcon());
         }
 
-        // 存储
-        stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY + token, map);
-
-        // 设置token有效期
-        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY + token, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
+        // 存储用户信息并设置有效期
+        saveUserToken(token, map);
 
         // 返回token
         return Result.ok(token);
@@ -166,6 +198,42 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         return user;
     }
+
+    /**
+     * 保存登录用户信息并设置过期时间
+     * <p>
+     * 写入 Hash 和设置 TTL 放在同一个事务中执行，避免前者成功、后者失败时留下没有过期时间的 token
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void saveUserToken(String token, Map<String, Object> map) {
+        String key = RedisConstants.LOGIN_USER_KEY + token;
+        // execute(...)是RedisTemplate的方法，它从连接池拿一条连接、绑定到当前线程、把连接交给回调，回调结束后释放连接。
+        stringRedisTemplate.execute(new SessionCallback<Object>() {
+            @Override
+            public Object execute(RedisOperations operations) throws DataAccessException {
+                // 向Redis发送MULTI，开启事务
+                operations.multi();
+                operations.opsForHash().putAll(key, map);
+                operations.expire(key, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
+                return operations.exec();
+            }
+        });
+    }
+
+
+    /**
+     * 登出功能：删除 Redis 中的登录令牌，令牌立即失效
+     * 重复登出或令牌已过期时同样返回成功，保证幂等
+     */
+    @Override
+    public Result logout(String token) {
+        if (StrUtil.isNotBlank(token)) {
+            stringRedisTemplate.delete(RedisConstants.LOGIN_USER_KEY + token);
+        }
+        return Result.ok();
+    }
+
+
 }
 
 

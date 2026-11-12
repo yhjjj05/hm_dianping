@@ -23,7 +23,7 @@ public class RefreshTokenInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         // 获取token
-        String token = request.getHeader("authorization");
+        String token = request.getHeader(AuthConstants.TOKEN_HEADER);
 
         if (StrUtil.isBlank(token)) {
             return true;
