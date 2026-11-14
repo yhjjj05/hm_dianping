@@ -1,6 +1,5 @@
 package com.hmdp.service.impl;
 
-import cn.hutool.core.util.BooleanUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -13,12 +12,16 @@ import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RedisData;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -26,6 +29,19 @@ import java.util.concurrent.TimeUnit;
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
 
     private final StringRedisTemplate stringRedisTemplate;
+
+    private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
+
+    /**
+     * 释放锁的 Lua 脚本：只有 value 等于自己的 token 时才删除。
+     * GET 和 DEL 在 Redis 单线程里一次执行完，中间不会插入别的命令，
+     * 避免“判断时锁还是自己的，删除前锁已经过期被别人抢到”的竞态。
+     */
+    private static final DefaultRedisScript<Long> UNLOCK_SCRIPT = new DefaultRedisScript<>(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then "
+                    + "return redis.call('del', KEYS[1]) "
+                    + "else return 0 end",
+            Long.class);
 
 
     @Override
@@ -38,8 +54,6 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         return Result.ok(shop);
     }
-
-    private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
 
     // 逻辑过期解决缓存击穿
     public Shop queryWithLogicalExpire(Long id) {
@@ -73,19 +87,20 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         }
 
         // 5.2.已过期，需要缓存重建
-        // 6.1.获取互斥锁
-        boolean isLock = tryLock(RedisConstants.LOCK_SHOP_KEY + id);
+        // 6.1.获取互斥锁；成功时返回本次持锁的 token
+        String token = tryLock(RedisConstants.LOCK_SHOP_KEY + id);
 
         // 6.2.判断获取是否成功
-        if (isLock) {
+        if (token != null) {
             // 6.3.成功，开启独立线程，实现缓存重建
             CACHE_REBUILD_EXECUTOR.submit(() -> {
                 try {
-                    this.saveShop2Redis(id);
+                    saveShop2Redis(id);
                 } catch (Exception e) {
                     throw new RuntimeException(e);
                 } finally {
-                    unlock(RedisConstants.LOCK_SHOP_KEY + id);
+                    // 只删自己持有的锁，锁超时被别人抢走后不会误删
+                    unlock(RedisConstants.LOCK_SHOP_KEY + id, token);
                 }
             });
         }
@@ -131,32 +146,63 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         return shop;
     }
 
-    // 获取互斥锁
-    private boolean tryLock(String key) {
-        Boolean flag = stringRedisTemplate.opsForValue().setIfAbsent(key, "1", RedisConstants.LOCK_SHOP_TTL, TimeUnit.SECONDS);
+    /**
+     * 获取互斥锁。
+     *
+     * @return 成功返回本次持锁的 token（释放时用它校验锁的归属）；失败返回 null
+     */
+    private String tryLock(String key) {
+        // 每次加锁写入唯一token
+        String token = UUID.randomUUID().toString();
+        Boolean flag = stringRedisTemplate.opsForValue().setIfAbsent(key, token,
+                RedisConstants.LOCK_SHOP_TTL, TimeUnit.SECONDS);
 
-        return BooleanUtil.isTrue(flag);
+        return Boolean.TRUE.equals(flag) ? token : null;
     }
 
-    private void unlock(String key) {
-        stringRedisTemplate.delete(key);
+    /**
+     * 释放锁：Lua 里先比对 token 再删除，保证原子性。
+     */
+    private void unlock(String key, String token) {
+        stringRedisTemplate.execute(UNLOCK_SCRIPT, Collections.singletonList(key), token);
     }
 
     private void saveShop2Redis(Long id) {
         // 1.查询店铺数据
         Shop shop = getById(id);
+
+        // 2.库里没有：写空值哨兵防穿透；不能写 data=null 的永久包装
+        if (shop == null) {
+            stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY + id, "",
+                    RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
+            return;
+        }
+
         saveShop2Redis(id, shop);
     }
 
     private void saveShop2Redis(Long id, Shop shop) {
-        // 2.封装逻辑过期时间
+        // 1.封装逻辑过期时间
         RedisData redisData = new RedisData();
 
-        // 3.写入：Shop → 包装(data) → JSON
+        // 2.写入：Shop → 包装(data) → JSON，同时带物理 TTL 兜底
         redisData.setData(shop);
         redisData.setExpireTime(LocalDateTime.now().plusSeconds(RedisConstants.CACHE_SHOP_LOGICAL_TTL_SECONDS));
 
-        stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY + id, JSONUtil.toJsonStr(redisData));
+        stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY + id,
+                JSONUtil.toJsonStr(redisData), randomShopTtlMinutes(), TimeUnit.MINUTES);
+    }
+
+    /**
+     * 物理 TTL = 基础值 + [0, 抖动上界] 的随机分钟数。
+     * 目的是把同一批 key 的失效时间打散，避免集中过期同时回源（雪崩）。
+     */
+    private static long randomShopTtlMinutes() {
+        long base = RedisConstants.CACHE_SHOP_TTL_MINUTES;
+        long jitter = RedisConstants.CACHE_SHOP_TTL_JITTER_MINUTES;
+
+        // 拿到当前线程专属的随机数生成器，nextLong返回[0, bound)的随机long
+        return base + ThreadLocalRandom.current().nextLong(jitter + 1);
     }
 
 
