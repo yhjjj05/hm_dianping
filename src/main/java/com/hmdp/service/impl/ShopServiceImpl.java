@@ -11,26 +11,26 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RedisData;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
 
     private final StringRedisTemplate stringRedisTemplate;
 
-    private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
+    private final ThreadPoolTaskExecutor cacheRebuildExecutor;
 
     /**
      * 释放锁的 Lua 脚本：只有 value 等于自己的 token 时才删除。
@@ -56,29 +56,26 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
     // 逻辑过期解决缓存击穿
-    public Shop queryWithLogicalExpire(Long id) {
+    private Shop queryWithLogicalExpire(Long id) {
+        String cacheKey = RedisConstants.CACHE_SHOP_KEY + id;
+
         // 1.从redis查询店铺缓存
-        String shopJson = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
+        String shopJson = stringRedisTemplate.opsForValue().get(cacheKey);
 
         // 2.判断缓存是否命中
         if (StrUtil.isBlank(shopJson)) {
             // 3.未命中（冷 key / 空值哨兵 / 被 update 删掉），统一回源
-            return queryWithPassThrough(id);
+            return queryFromDbAndWriteCache(id);
         }
 
-        // 读取：JSON → 包装(data)
-        // 4.命中，把JSON反序列化为对象
-        RedisData redisData = JSONUtil.toBean(shopJson, RedisData.class);
+        // 4.命中：解析包装；旧格式（裸 Shop JSON）会被删 key 并回源
+        RedisData redisData = parseRedisData(cacheKey, shopJson);
+        if (redisData == null) {
+            return queryFromDbAndWriteCache(id);
+        }
+
         LocalDateTime expireTime = redisData.getExpireTime();
-
-        // 4.1.兼容旧格式（裸 Shop JSON），避免 expireTime 为 null 时 NPE
-        if (expireTime == null) {
-            stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + id);
-            return queryWithPassThrough(id);
-        }
-
-        // 读取：包装(data) → Shop
-        Shop shop = JSONUtil.toBean((JSONObject) redisData.getData(), Shop.class);
+        Shop shop = toShop(redisData);
 
         // 5.判断是否过期
         if (expireTime.isAfter(LocalDateTime.now())) {
@@ -92,12 +89,13 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         // 6.2.判断获取是否成功
         if (token != null) {
-            // 6.3.成功，开启独立线程，实现缓存重建
-            CACHE_REBUILD_EXECUTOR.submit(() -> {
+            // 6.3.成功，交给线程池异步重建
+            cacheRebuildExecutor.execute(() -> {
                 try {
                     saveShop2Redis(id);
                 } catch (Exception e) {
-                    throw new RuntimeException(e);
+                    // 异步任务必须自己记日志：异常不会抛给调用方，会被线程池吞掉
+                    log.error("缓存重建失败，shopId={}", id, e);
                 } finally {
                     // 只删自己持有的锁，锁超时被别人抢走后不会误删
                     unlock(RedisConstants.LOCK_SHOP_KEY + id, token);
@@ -108,22 +106,23 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         return shop;
     }
 
-    // 解决缓存穿透（空值写到redis）
-    public Shop queryWithPassThrough(Long id) {
+    /**
+     * 未命中回源：查库并回填缓存。
+     * 库里没有时写空值哨兵（防穿透），有则写 RedisData 包装。
+     */
+    private Shop queryFromDbAndWriteCache(Long id) {
+        String cacheKey = RedisConstants.CACHE_SHOP_KEY + id;
+
         // 1.从redis查询店铺缓存
-        String shopJson = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
+        String shopJson = stringRedisTemplate.opsForValue().get(cacheKey);
 
         // 2.判断是否是非空白字符串
         if (StrUtil.isNotBlank(shopJson)) {
-            // 3.是，解包后返回（缓存统一存 RedisData 包装）
-            RedisData redisData = JSONUtil.toBean(shopJson, RedisData.class);
-
-            // 同queryWithLogicalExpire里4.1
-            if (redisData.getExpireTime() != null) {
-                return JSONUtil.toBean((JSONObject) redisData.getData(), Shop.class);
+            // 3.是：解析包装后返回；旧格式解析失败则已删 key，继续回源
+            RedisData redisData = parseRedisData(cacheKey, shopJson);
+            if (redisData != null) {
+                return toShop(redisData);
             }
-
-            stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + id);
         } else if (shopJson != null) {
             // 空值哨兵：数据库里也没有，直接返回
             return null;
@@ -134,8 +133,8 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         // 5.数据库里不存在则将空值写入redis
         if (shop == null) {
-            stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY + id, "",
-                    RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
+            stringRedisTemplate.opsForValue().set(cacheKey, "",
+                    RedisConstants.CACHE_NULL_TTL_MINUTES, TimeUnit.MINUTES);
 
             return null;
         }
@@ -147,6 +146,27 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
     /**
+     * 解析缓存中的 RedisData 包装，并兼容旧格式（裸 Shop JSON）。
+     * 旧格式没有 expireTime，无法判断逻辑过期；这里直接删 key，由调用方回源。
+     *
+     * @return 解析成功返回包装；旧格式返回 null（此时 key 已被删除）
+     */
+    private RedisData parseRedisData(String cacheKey, String shopJson) {
+        RedisData redisData = JSONUtil.toBean(shopJson, RedisData.class);
+
+        if (redisData.getExpireTime() == null) {
+            stringRedisTemplate.delete(cacheKey);
+            return null;
+        }
+
+        return redisData;
+    }
+
+    private Shop toShop(RedisData redisData) {
+        return JSONUtil.toBean((JSONObject) redisData.getData(), Shop.class);
+    }
+
+    /**
      * 获取互斥锁。
      *
      * @return 成功返回本次持锁的 token（释放时用它校验锁的归属）；失败返回 null
@@ -155,7 +175,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         // 每次加锁写入唯一token
         String token = UUID.randomUUID().toString();
         Boolean flag = stringRedisTemplate.opsForValue().setIfAbsent(key, token,
-                RedisConstants.LOCK_SHOP_TTL, TimeUnit.SECONDS);
+                RedisConstants.LOCK_SHOP_TTL_SECONDS, TimeUnit.SECONDS);
 
         return Boolean.TRUE.equals(flag) ? token : null;
     }
@@ -174,7 +194,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         // 2.库里没有：写空值哨兵防穿透；不能写 data=null 的永久包装
         if (shop == null) {
             stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY + id, "",
-                    RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
+                    RedisConstants.CACHE_NULL_TTL_MINUTES, TimeUnit.MINUTES);
             return;
         }
 
@@ -207,7 +227,6 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
 
     @Override
-    @Transactional
     public Result update(Shop shop) {
         Long id = shop.getId();
         if (id == null) {
@@ -217,12 +236,16 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         /*
          先改数据库再删缓存，尽可能避免并发问题（因为进程1从查库（此时缓存恰好失效）到写缓存是微秒级，有进程2更新数据库并删缓存的可能性小）
          若先删缓存再更新数据库，数据库写操作比缓存写操作慢，进程1删缓存后，容易出现进程2查库再写缓存的情况
+
+         这里不加 @Transactional：updateById 是单条 SQL，MyBatis-Plus 执行完即自动提交。
+         若套事务，delete 会在事务提交前执行，并发读可能读到未提交前的旧数据并回填缓存，造成长期不一致。
+         将来 update 若扩成多条 SQL，需要自己的事务，则改为在 afterCommit 回调里删缓存。
          */
-        // 1.更新数据库
+        // 1.更新数据库（单条 SQL 自动提交，返回时已落库）
         updateById(shop);
 
-        // 2.删缓存
-        stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + shop.getId());
+        // 2.删缓存（此时数据库已提交，回源的读线程只会读到新值）
+        stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + id);
 
         return Result.ok();
     }

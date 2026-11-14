@@ -17,7 +17,7 @@ public class RedisConstants {
     public static final Long LOGIN_USER_REFRESH_THRESHOLD = 10L;
 
     // 店铺缓存
-    public static final Long CACHE_NULL_TTL = 2L;
+    public static final Long CACHE_NULL_TTL_MINUTES = 2L;
     /** 物理 TTL 基础值（分钟）：远大于逻辑过期时间，兜底清理长期不再访问的 key */
     public static final Long CACHE_SHOP_TTL_MINUTES = 30L;
     /** 物理 TTL 随机抖动上界（分钟）：实际 TTL 在 [基础值, 基础值 + 抖动] 内随机，避免同一批 key 同时失效（雪崩） */
@@ -28,7 +28,7 @@ public class RedisConstants {
 
     // 店铺缓存锁
     public static final String LOCK_SHOP_KEY = "lock:shop:";
-    public static final Long LOCK_SHOP_TTL = 10L;
+    public static final Long LOCK_SHOP_TTL_SECONDS = 10L;
 
     // 其他
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
