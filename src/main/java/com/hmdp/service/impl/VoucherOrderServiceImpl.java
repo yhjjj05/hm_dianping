@@ -1,5 +1,6 @@
 package com.hmdp.service.impl;
 
+import com.hmdp.config.RedissonConfig;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.VoucherOrder;
@@ -8,9 +9,13 @@ import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.RedisIdWorker;
+import com.hmdp.utils.SimpleRedisLock;
 import com.hmdp.utils.UserHolder;
 import lombok.RequiredArgsConstructor;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.aop.framework.AopContext;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +28,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private final ISeckillVoucherService seckillVoucherService;
 
     private final RedisIdWorker redisIdWorker;
+
+    private final StringRedisTemplate stringRedisTemplate;
+
+    private final RedissonClient redissonClient;
 
     @Override
     public Result seckillVoucher(Long voucherId) {
@@ -50,13 +59,22 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 5.一人一单
         Long userId = UserHolder.getUser().getId();
 
-        // 先提交事务，再释放锁
-        // intern()？？？？？
-        synchronized (userId.toString().intern()) {
+        // 创建锁对象
+        RLock redisLock = redissonClient.getLock("lock:order:" + userId);
+
+        boolean isLock = redisLock.tryLock();
+
+        if (!isLock) {
+            return Result.fail("不允许重复下单");
+        }
+
+        try {
             // 要拿到当前的proxy，this的话@Transactional会失效
             IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
 
             return proxy.createVoucherOrder(voucherId, userId);
+        } finally {
+            redisLock.unlock();
         }
     }
 
@@ -85,9 +103,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
         long orderId = redisIdWorker.nextId("order");
         voucherOrder.setVoucherId(orderId);
-
         voucherOrder.setUserId(userId);
-
         voucherOrder.setVoucherId(voucherId);
 
         save(voucherOrder);
