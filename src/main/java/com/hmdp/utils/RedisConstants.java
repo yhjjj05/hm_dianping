@@ -30,8 +30,13 @@ public class RedisConstants {
     public static final String LOCK_SHOP_KEY = "lock:shop:";
     public static final Long LOCK_SHOP_TTL_SECONDS = 10L;
 
-    // 其他
+    // 秒杀
+    /** 秒杀库存 key，value 为剩余库存 */
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
+    /** 秒杀下单用户集合 key，Set 成员为 userId，用于一人一单判断 */
+    public static final String SECKILL_ORDER_KEY = "seckill:order:";
+
+    // 其他
     public static final String BLOG_LIKED_KEY = "blog:liked:";
     public static final String FEED_KEY = "feed:";
     public static final String SHOP_GEO_KEY = "shop:geo:";
