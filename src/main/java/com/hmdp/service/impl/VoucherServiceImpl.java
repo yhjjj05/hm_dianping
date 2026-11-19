@@ -14,7 +14,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -35,6 +39,13 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
     @Override
     @Transactional
     public void addSeckillVoucher(Voucher voucher) {
+        // 时间窗要写入 Redis 供 Lua 校验，先拦住空值，避免后面转 epoch 时 NPE
+        LocalDateTime beginTime = voucher.getBeginTime();
+        LocalDateTime endTime = voucher.getEndTime();
+        if (beginTime == null || endTime == null) {
+            throw new IllegalArgumentException("秒杀开始时间和结束时间不能为空");
+        }
+
         // 保存优惠券
         save(voucher);
 
@@ -48,5 +59,11 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
 
         // 保存秒杀库存到Redis
         stringRedisTemplate.opsForValue().set(RedisConstants.SECKILL_STOCK_KEY + voucher.getId(), voucher.getStock().toString());
+
+        // 保存秒杀时间窗到Redis（epoch 秒）：Lua 用 Redis 服务端时间比较，避免多台应用服务器本地时钟不一致
+        Map<String, String> timeWindow = new HashMap<>();
+        timeWindow.put("begin", String.valueOf(beginTime.atZone(ZoneId.systemDefault()).toEpochSecond()));
+        timeWindow.put("end", String.valueOf(endTime.atZone(ZoneId.systemDefault()).toEpochSecond()));
+        stringRedisTemplate.opsForHash().putAll(RedisConstants.SECKILL_TIME_KEY + voucher.getId(), timeWindow);
     }
 }

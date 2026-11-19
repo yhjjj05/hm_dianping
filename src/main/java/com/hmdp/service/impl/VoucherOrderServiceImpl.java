@@ -54,15 +54,23 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private static final ExecutorService SECKILL_ORDER_EXECUTOR = Executors.newSingleThreadExecutor();
 
     /**
-     * 秒杀资格校验的 Lua 脚本：库存判断、一人一单判断、扣库存、记录下单用户，
-     * 四步在一次脚本执行中原子完成，中间不会插入其他客户端的命令。
-     * KEYS[1]：库存 key；KEYS[2]：下单用户集合 key
+     * 秒杀资格校验的 Lua 脚本：时间窗、库存、一人一单判断、扣库存、记录下单用户，
+     * 全部在一次脚本执行中原子完成，中间不会插入其他客户端的命令。
+     * KEYS[1]：库存 key；KEYS[2]：下单用户集合 key；KEYS[3]：时间窗 Hash key
      * ARGV[1]：用户 id
-     * 返回值：0 秒杀成功；1 库存不足；2 重复下单
+     * 返回值：0 秒杀成功；1 库存不足；2 重复下单；3 未开始；4 已结束；5 时间配置缺失
      */
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT = new DefaultRedisScript<>(
-            // key 不存在时 get 返回 false，tonumber(false) 为 nil，同样按库存不足处理
-            "local stock = tonumber(redis.call('get', KEYS[1])); " +
+            // 用 Redis 服务端时间比较，避免多台应用服务器本地时钟不一致
+            "local now = tonumber(redis.call('time')[1]); " +
+                    // 时间窗以 epoch 秒存在 Hash 里；缺失说明活动没有正确初始化，按不可用处理（fail-closed）
+                    "local beginTime = tonumber(redis.call('hget', KEYS[3], 'begin')); " +
+                    "local endTime = tonumber(redis.call('hget', KEYS[3], 'end')); " +
+                    "if beginTime == nil or endTime == nil then return 5 end; " +
+                    "if now < beginTime then return 3 end; " +
+                    "if now > endTime then return 4 end; " +
+                    // key 不存在时 get 返回 false，tonumber(false) 为 nil，同样按库存不足处理
+                    "local stock = tonumber(redis.call('get', KEYS[1])); " +
                     "if stock == nil or stock <= 0 then return 1 end; " +
                     // Set 中已存在该用户，说明已经下过单
                     "if redis.call('sismember', KEYS[2], ARGV[1]) == 1 then return 2 end; " +
@@ -70,6 +78,22 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     "redis.call('incrby', KEYS[1], -1); " +
                     "redis.call('sadd', KEYS[2], ARGV[1]); " +
                     "return 0",
+            Long.class);
+
+    /**
+     * 秒杀失败回补脚本：把 Lua 预占的库存和用户标记原样撤回。
+     * 生成订单id失败，生成订单id后入队失败，扣减库存失败(tb_seckill_voucher)，订单落库抛异常(tb_voucher_order)
+     * 只有确定订单不会落库时才调用，且每条失败订单只能调用一次，否则库存会被多加。
+     * KEYS[1]：库存 key；KEYS[2]：下单用户集合 key
+     * ARGV[1]：用户 id
+     */
+    private static final DefaultRedisScript<Long> SECKILL_ROLLBACK_SCRIPT = new DefaultRedisScript<>(
+            // 库存 key 可能已经因活动结束被清理，存在才回加，避免把已删除的活动“复活”
+            "if redis.call('exists', KEYS[1]) == 1 then " +
+                    "redis.call('incrby', KEYS[1], 1); " +
+                    "end; " +
+                    "redis.call('srem', KEYS[2], ARGV[1]); " +
+                    "return 1",
             Long.class);
 
 
@@ -100,18 +124,27 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         public void run() {
             // 每次循环开始前检查当前线程有没有被中断
             while (!Thread.currentThread().isInterrupted()) {
+                VoucherOrder voucherOrder;
                 try {
                     // 队列为空时 take() 阻塞，不占用 CPU
-                    VoucherOrder voucherOrder = ORDER_TASKS.take();
-
-                    // 通过代理调用，createVoucherOrder 上的 @Transactional 才会生效
-                    selfProvider.getObject().createVoucherOrder(voucherOrder);
+                    voucherOrder = ORDER_TASKS.take();
                 } catch (InterruptedException e) {
                     // 应用关闭：恢复中断标记并退出循环
                     Thread.currentThread().interrupt();
                     break;
+                }
+
+                try {
+                    // 通过代理调用，createVoucherOrder 上的 @Transactional 才会生效
+                    boolean success = selfProvider.getObject().createVoucherOrder(voucherOrder);
+                    if (!success) {
+                        // 数据库判定库存不足，订单不会落库，预占的名额要还回去
+                        rollbackSeckill(voucherOrder.getVoucherId(), voucherOrder.getUserId());
+                    }
                 } catch (Exception e) {
-                    log.error("处理订单异常", e);
+                    // 落库抛异常：事务已回滚，Redis 预占同样要回补
+                    log.error("处理订单异常，orderId：{}", voucherOrder.getId(), e);
+                    rollbackSeckill(voucherOrder.getVoucherId(), voucherOrder.getUserId());
                 }
             }
         }
@@ -123,21 +156,42 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 1.获取当前用户
         Long userId = UserHolder.getUser().getId();
 
-        // 2.执行 Lua 脚本：库存校验、一人一单校验、扣库存、记录用户一步完成
+        // 2.执行 Lua 脚本：时间窗、库存、一人一单校验与扣库存一步完成
         Long result = stringRedisTemplate.execute(
                 SECKILL_SCRIPT,
                 Arrays.asList(RedisConstants.SECKILL_STOCK_KEY + voucherId,
-                        RedisConstants.SECKILL_ORDER_KEY + voucherId),
+                        RedisConstants.SECKILL_ORDER_KEY + voucherId,
+                        RedisConstants.SECKILL_TIME_KEY + voucherId),
                 userId.toString());
 
         // 3.根据脚本返回值判断是否抢购成功
         int code = result.intValue();
-        if (code != 0) {
-            return Result.fail(code == 1 ? "库存不足" : "不能重复下单");
+        switch (code) {
+            case 0:
+                break;
+            case 1:
+                return Result.fail("库存不足");
+            case 2:
+                return Result.fail("不能重复下单");
+            case 3:
+                return Result.fail("秒杀尚未开始");
+            case 4:
+                return Result.fail("秒杀已结束");
+            default:
+                return Result.fail("秒杀活动不存在");
         }
 
         // 4.生成订单 id，构造订单对象
-        long orderId = redisIdWorker.nextId("order");
+        long orderId;
+        try {
+            orderId = redisIdWorker.nextId("order");
+        } catch (Exception e) {
+            // 生成 id 也要访问 Redis，失败时 Lua 已经预占，必须回补
+            log.error("生成订单 id 失败，userId：{}，voucherId：{}", userId, voucherId, e);
+            rollbackSeckill(voucherId, userId);
+            return Result.fail("系统繁忙，请稍后重试");
+        }
+
         VoucherOrder voucherOrder = new VoucherOrder();
         voucherOrder.setId(orderId);
         voucherOrder.setUserId(userId);
@@ -146,6 +200,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 5.订单入队，由后台线程异步落库
         if (!ORDER_TASKS.offer(voucherOrder)) {
             log.error("订单队列已满，orderId：{}，userId：{}，voucherId：{}", orderId, userId, voucherId);
+            rollbackSeckill(voucherId, userId);
             return Result.fail("系统繁忙，请稍后重试");
         }
 
@@ -157,10 +212,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
      * 异步落库：订单已在 Redis 侧校验并扣减过，这里只负责写 MySQL。
      * 一人一单已由 Lua 的 sismember 保证，无需再加分布式锁。
      * 由后台线程通过代理调用，事务才生效。
+     *
+     * @return true 落库成功；false 数据库库存不足，调用方需要回补 Redis 预占
      */
     @Override
     @Transactional
-    public void createVoucherOrder(VoucherOrder voucherOrder) {
+    public boolean createVoucherOrder(VoucherOrder voucherOrder) {
         Long userId = voucherOrder.getUserId();
         Long voucherId = voucherOrder.getVoucherId();
 
@@ -170,12 +227,35 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 .eq("voucher_id", voucherId)
                 .gt("stock", 0)
                 .update();
+
         if (!success) {
             log.error("数据库库存不足，voucherId：{}，userId：{}", voucherId, userId);
-            return;
+            // 这里没改过数据库，返回 false 后事务正常提交；由调用方负责回补 Redis
+            return false;
         }
 
         // 2.订单落库（id 已在抢单主线程生成好）
-        save(voucherOrder);
+        // save 返回 false 说明一行都没写进去，必须抛异常触发回滚，否则会出现“库存扣了、订单没落库”
+        if (!save(voucherOrder)) {
+            throw new IllegalStateException("订单保存失败，orderId：" + voucherOrder.getId());
+        }
+        return true;
+    }
+
+    /**
+     * 回补 Redis 预占：库存 +1，并把用户从已下单集合中移除。
+     * 补偿本身失败（Redis 不可用）只记日志，留给后续对账/人工处理。
+     */
+    private void rollbackSeckill(Long voucherId, Long userId) {
+        try {
+            stringRedisTemplate.execute(
+                    SECKILL_ROLLBACK_SCRIPT,
+                    Arrays.asList(RedisConstants.SECKILL_STOCK_KEY + voucherId,
+                            RedisConstants.SECKILL_ORDER_KEY + voucherId),
+                    userId.toString());
+            log.warn("秒杀订单处理失败，已回补 Redis 预占：voucherId={}，userId={}", voucherId, userId);
+        } catch (Exception e) {
+            log.error("秒杀预占回补失败，需要人工处理：voucherId={}，userId={}", voucherId, userId, e);
+        }
     }
 }

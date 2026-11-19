@@ -35,6 +35,8 @@ public class RedisConstants {
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
     /** 秒杀下单用户集合 key，Set 成员为 userId，用于一人一单判断 */
     public static final String SECKILL_ORDER_KEY = "seckill:order:";
+    /** 秒杀时间窗 key，Hash 结构：begin/end 两个字段，值为 epoch 秒，供 Lua 校验活动是否开始/结束 */
+    public static final String SECKILL_TIME_KEY = "seckill:time:";
 
     // 其他
     public static final String BLOG_LIKED_KEY = "blog:liked:";

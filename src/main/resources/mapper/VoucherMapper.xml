@@ -8,6 +8,9 @@
             v.`actual_value`, v.`type`, sv.`stock` , sv.begin_time , sv.end_time
         FROM tb_voucher v
         LEFT JOIN  tb_seckill_voucher sv ON v.id = sv.voucher_id
-        WHERE v.shop_id = #{shopId} AND v.status = 1
+        WHERE v.shop_id = #{shopId}
+          AND v.status = 1
+          <!-- 普通券 LEFT JOIN 后 sv.voucher_id 为 NULL，保留；秒杀券只返回未过期的 -->
+          AND (sv.voucher_id IS NULL OR sv.end_time >= NOW())
     </select>
 </mapper>
