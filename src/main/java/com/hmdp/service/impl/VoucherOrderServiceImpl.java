@@ -53,12 +53,20 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
      */
     private static final ExecutorService SECKILL_ORDER_EXECUTOR = Executors.newSingleThreadExecutor();
 
+    // SECKILL_SCRIPT 的返回码，Lua 里只能用数字，Java 侧用常量对齐
+    // 0 成功；1 库存不足；2 重复下单；3 未开始；4 已结束；5 时间配置缺失
+    private static final int SECKILL_RESULT_SUCCESS = 0;
+    private static final int SECKILL_RESULT_STOCK_EMPTY = 1;
+    private static final int SECKILL_RESULT_DUPLICATE = 2;
+    private static final int SECKILL_RESULT_NOT_STARTED = 3;
+    private static final int SECKILL_RESULT_ENDED = 4;
+    private static final int SECKILL_RESULT_TIME_MISSING = 5;
+
     /**
      * 秒杀资格校验的 Lua 脚本：时间窗、库存、一人一单判断、扣库存、记录下单用户，
      * 全部在一次脚本执行中原子完成，中间不会插入其他客户端的命令。
      * KEYS[1]：库存 key；KEYS[2]：下单用户集合 key；KEYS[3]：时间窗 Hash key
      * ARGV[1]：用户 id；ARGV[2]：key 过期缓冲秒数
-     * 返回值：0 秒杀成功；1 库存不足；2 重复下单；3 未开始；4 已结束；5 时间配置缺失
      */
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT = new DefaultRedisScript<>(
             // 用 Redis 服务端时间比较，避免多台应用服务器本地时钟不一致
@@ -173,16 +181,17 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 3.根据脚本返回值判断是否抢购成功
         int code = result.intValue();
         switch (code) {
-            case 0:
+            case SECKILL_RESULT_SUCCESS:
                 break;
-            case 1:
+            case SECKILL_RESULT_STOCK_EMPTY:
                 return Result.fail("库存不足");
-            case 2:
+            case SECKILL_RESULT_DUPLICATE:
                 return Result.fail("不能重复下单");
-            case 3:
+            case SECKILL_RESULT_NOT_STARTED:
                 return Result.fail("秒杀尚未开始");
-            case 4:
+            case SECKILL_RESULT_ENDED:
                 return Result.fail("秒杀已结束");
+            case SECKILL_RESULT_TIME_MISSING:
             default:
                 return Result.fail("秒杀活动不存在");
         }

@@ -21,7 +21,8 @@ public class MvcConfig implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/shop/**",
                         "/shop-type/**",
-                        "/voucher/**",
+                        // 只放行券列表；建券接口（POST /voucher、/voucher/seckill）需要登录
+                        "/voucher/list/**",
                         "/upload/**",
                         "/blog/hot",
                         "/user/code",

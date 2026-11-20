@@ -43,6 +43,8 @@ public class RedisConstants {
     public static final Long SECKILL_KEY_MIN_TTL_SECONDS = 3600L;
 
     // 其他
+    /** 全局唯一 ID 的计数器前缀，完整 key 为 icr:{业务}:{yyyy:MM:dd} */
+    public static final String ID_WORKER_KEY_PREFIX = "icr:";
     public static final String BLOG_LIKED_KEY = "blog:liked:";
     public static final String FEED_KEY = "feed:";
     public static final String SHOP_GEO_KEY = "shop:geo:";
