@@ -57,7 +57,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
      * 秒杀资格校验的 Lua 脚本：时间窗、库存、一人一单判断、扣库存、记录下单用户，
      * 全部在一次脚本执行中原子完成，中间不会插入其他客户端的命令。
      * KEYS[1]：库存 key；KEYS[2]：下单用户集合 key；KEYS[3]：时间窗 Hash key
-     * ARGV[1]：用户 id
+     * ARGV[1]：用户 id；ARGV[2]：key 过期缓冲秒数
      * 返回值：0 秒杀成功；1 库存不足；2 重复下单；3 未开始；4 已结束；5 时间配置缺失
      */
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT = new DefaultRedisScript<>(
@@ -77,6 +77,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     // 扣减库存并记录下单用户
                     "redis.call('incrby', KEYS[1], -1); " +
                     "redis.call('sadd', KEYS[2], ARGV[1]); " +
+                    // 首次 sadd 创建的 Set 没有过期时间；此处一定满足 now <= endTime，
+                    // 所以 TTL = 剩余活动时间 + 缓冲，且只设置一次（后续 sadd 不会不断续期）
+                    "if redis.call('ttl', KEYS[2]) < 0 then " +
+                    "redis.call('expire', KEYS[2], endTime - now + tonumber(ARGV[2])); " +
+                    "end; " +
                     "return 0",
             Long.class);
 
@@ -162,7 +167,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 Arrays.asList(RedisConstants.SECKILL_STOCK_KEY + voucherId,
                         RedisConstants.SECKILL_ORDER_KEY + voucherId,
                         RedisConstants.SECKILL_TIME_KEY + voucherId),
-                userId.toString());
+                userId.toString(),
+                String.valueOf(RedisConstants.SECKILL_KEY_BUFFER_SECONDS));
 
         // 3.根据脚本返回值判断是否抢购成功
         int code = result.intValue();

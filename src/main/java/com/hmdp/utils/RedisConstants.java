@@ -37,6 +37,10 @@ public class RedisConstants {
     public static final String SECKILL_ORDER_KEY = "seckill:order:";
     /** 秒杀时间窗 key，Hash 结构：begin/end 两个字段，值为 epoch 秒，供 Lua 校验活动是否开始/结束 */
     public static final String SECKILL_TIME_KEY = "seckill:time:";
+    /** 秒杀 key 的 TTL 缓冲（秒）：活动结束后再保留 1 天，覆盖结算/对账窗口，之后由 Redis 自动清理 */
+    public static final Long SECKILL_KEY_BUFFER_SECONDS = 86400L;
+    /** 秒杀 key 的最小 TTL（秒）：endTime 已过去时兜底，避免 expire 传非正数导致 key 被立刻删除 */
+    public static final Long SECKILL_KEY_MIN_TTL_SECONDS = 3600L;
 
     // 其他
     public static final String BLOG_LIKED_KEY = "blog:liked:";
