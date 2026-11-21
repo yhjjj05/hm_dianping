@@ -28,14 +28,33 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
 
+
+    // 根据 id 查询店铺：
+    // 1. 先查 Redis
+    // 1.1 未命中（null / "" 哨兵）→ 回源 queryFromDbAndWriteCache
+    //     - 回源前再读一次 Redis 做双重检查；命中就返回，读到 "" 直接返回 null
+    //     - 库里不存在 → 写 "" 哨兵（短 TTL，防穿透）
+    //     - 存在 → 写 RedisData 包装（逻辑过期时间 + 随机物理 TTL）
+    // 1.2 命中 → 解析 RedisData 包装；没有 expireTime 说明是旧格式，删 key 回源
+    // 2. 判断逻辑过期时间
+    // 2.1 未过期 → 直接返回
+    // 2.2 已过期 → 抢互斥锁（带 token）
+    //     - 抢不到 → 别的线程正在重建，直接返回旧数据
+    //     - 抢到 → 提交线程池异步重建，任务 finally 里校验 token 后释放锁；
+    //       请求线程不等待，立即返回旧数据
+    //
+    // - 穿透（查不存在的数据）→ 库里没有时写 "" 空值哨兵，短 TTL（2 分钟），后续请求直接返回 null
+    // - 击穿（热点 key 过期瞬间并发回源）→ 逻辑过期 + 互斥锁，只有抢到锁的线程异步重建，其余线程返回旧数据
+    // - 雪崩（大量 key 同时过期造成回源峰值）→ 物理 TTL = 基础 30 分钟 + 0~5 分钟随机抖动，打散过期时间
+
+
     private final StringRedisTemplate stringRedisTemplate;
 
     private final ThreadPoolTaskExecutor cacheRebuildExecutor;
 
     /**
-     * 释放锁的 Lua 脚本：只有 value 等于自己的 token 时才删除。
-     * GET 和 DEL 在 Redis 单线程里一次执行完，中间不会插入别的命令，
-     * 避免“判断时锁还是自己的，删除前锁已经过期被别人抢到”的竞态。
+     * 释放锁：只有 value 等于自己的 token 时才删除
+     * GET 和 DEL 在 Redis 单线程里一次执行完，避免“判断时锁还是自己的，删除前锁已经过期被别人抢到”
      */
     private static final DefaultRedisScript<Long> UNLOCK_SCRIPT = new DefaultRedisScript<>(
             "if redis.call('get', KEYS[1]) == ARGV[1] then "
@@ -89,7 +108,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         // 6.2.判断获取是否成功
         if (token != null) {
-            // 6.3.成功，交给线程池异步重建
+            // 6.3.成功，交给线程池异步重建：在重建缓存的同时先返回旧数据，而不是等到重建完成
             cacheRebuildExecutor.execute(() -> {
                 try {
                     saveShop2Redis(id);
@@ -108,6 +127,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     /**
      * 未命中回源：查库并回填缓存。
+     * 双重检查：回源时还要再读一次 Redis，从"发现未命中"到"准备查库"之间，别的线程可能已经把缓存填好了
      * 库里没有时写空值哨兵（防穿透），有则写 RedisData 包装。
      */
     private Shop queryFromDbAndWriteCache(Long id) {
@@ -148,8 +168,6 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     /**
      * 解析缓存中的 RedisData 包装，并兼容旧格式（裸 Shop JSON）。
      * 旧格式没有 expireTime，无法判断逻辑过期；这里直接删 key，由调用方回源。
-     *
-     * @return 解析成功返回包装；旧格式返回 null（此时 key 已被删除）
      */
     private RedisData parseRedisData(String cacheKey, String shopJson) {
         RedisData redisData = JSONUtil.toBean(shopJson, RedisData.class);
@@ -164,27 +182,6 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     private Shop toShop(RedisData redisData) {
         return JSONUtil.toBean((JSONObject) redisData.getData(), Shop.class);
-    }
-
-    /**
-     * 获取互斥锁。
-     *
-     * @return 成功返回本次持锁的 token（释放时用它校验锁的归属）；失败返回 null
-     */
-    private String tryLock(String key) {
-        // 每次加锁写入唯一token
-        String token = UUID.randomUUID().toString();
-        Boolean flag = stringRedisTemplate.opsForValue().setIfAbsent(key, token,
-                RedisConstants.LOCK_SHOP_TTL_SECONDS, TimeUnit.SECONDS);
-
-        return Boolean.TRUE.equals(flag) ? token : null;
-    }
-
-    /**
-     * 释放锁：Lua 里先比对 token 再删除，保证原子性。
-     */
-    private void unlock(String key, String token) {
-        stringRedisTemplate.execute(UNLOCK_SCRIPT, Collections.singletonList(key), token);
     }
 
     private void saveShop2Redis(Long id) {
@@ -225,6 +222,25 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         return base + ThreadLocalRandom.current().nextLong(jitter + 1);
     }
 
+    /**
+     * 获取互斥锁
+     */
+    private String tryLock(String key) {
+        // 每次加锁写入唯一token
+        String token = UUID.randomUUID().toString();
+        Boolean flag = stringRedisTemplate.opsForValue().setIfAbsent(key, token,
+                RedisConstants.LOCK_SHOP_TTL_SECONDS, TimeUnit.SECONDS);
+
+        return Boolean.TRUE.equals(flag) ? token : null;
+    }
+
+    /**
+     * 释放锁
+     */
+    private void unlock(String key, String token) {
+        stringRedisTemplate.execute(UNLOCK_SCRIPT, Collections.singletonList(key), token);
+    }
+
 
     @Override
     public Result update(Shop shop) {
@@ -236,10 +252,6 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         /*
          先改数据库再删缓存，尽可能避免并发问题（因为进程1从查库（此时缓存恰好失效）到写缓存是微秒级，有进程2更新数据库并删缓存的可能性小）
          若先删缓存再更新数据库，数据库写操作比缓存写操作慢，进程1删缓存后，容易出现进程2查库再写缓存的情况
-
-         这里不加 @Transactional：updateById 是单条 SQL，MyBatis-Plus 执行完即自动提交。
-         若套事务，delete 会在事务提交前执行，并发读可能读到未提交前的旧数据并回填缓存，造成长期不一致。
-         将来 update 若扩成多条 SQL，需要自己的事务，则改为在 afterCommit 回调里删缓存。
          */
         // 1.更新数据库（单条 SQL 自动提交，返回时已落库）
         updateById(shop);

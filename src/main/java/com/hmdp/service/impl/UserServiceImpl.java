@@ -222,6 +222,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void saveUserToken(String token, Map<String, Object> map) {
         String key = RedisConstants.LOGIN_USER_KEY + token;
+
         // execute(...)是RedisTemplate的方法，它从连接池拿一条连接、绑定到当前线程、把连接交给回调，回调结束后释放连接。
         stringRedisTemplate.execute(new SessionCallback<Object>() {
             @Override

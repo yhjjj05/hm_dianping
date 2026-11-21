@@ -30,6 +30,31 @@ import java.util.concurrent.Executors;
 @RequiredArgsConstructor
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements IVoucherOrderService {
 
+
+    // 秒杀下单流程：
+    // 1. 开启后台消费线程（初始队列为空，take（）阻塞，take（）是从队列头部取一个订单）
+    // 2. 再进入seckillVoucher()
+    // 3. 获取当前用户
+    // 4. 执行 Lua 脚本（用户抢购）
+    // 5. 按脚本返回码判断失败原因并返回
+    // 6. 生成订单 id，构造订单对象
+    //    - 生成失败 → rollback
+    // 7. 订单入队，由后台单线程异步落库
+    //    - 入队失败 → rollback
+    // 8. 入队成功立即返回订单 id，不等待落库
+    //
+    // 异步落库流程（后台单线程）：
+    // 1. take() 阻塞取订单；应用关闭时线程被中断，退出循环
+    // 2. 通过代理调用 createVoucherOrder
+    // 3. 返回 false（DB 库存不足）或抛异常（事务回滚）
+    //    - rollback
+    // 4. 单条订单失败只记日志，循环继续，避免整个落库线程停掉
+    //
+    // - 穿透：不存在/无效的券在 Lua 就返回失败（时间 key 缺失 → 5，库存 key 缺失 → 1），
+    // - 击穿：秒杀判据全在 Redis，库存 key 的有效期覆盖整个活动期，不存在“热点 key 过期后并发回源重建”；
+    // - 雪崩：key 过期只会让请求 fail-closed 被拒绝，不会产生 DB 回源峰值；
+
+
     private final ISeckillVoucherService seckillVoucherService;
 
     private final RedisIdWorker redisIdWorker;
@@ -38,7 +63,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     /**
      * 自身代理的延迟引用：后台消费线程是JDK线程池自己创建的，不属于任何一次AOP调用，
-     * 所以用ObjectProvider在真正落库时从容器取代理。
      */
     private final ObjectProvider<IVoucherOrderService> selfProvider;
 
@@ -53,8 +77,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
      */
     private static final ExecutorService SECKILL_ORDER_EXECUTOR = Executors.newSingleThreadExecutor();
 
-    // SECKILL_SCRIPT 的返回码，Lua 里只能用数字，Java 侧用常量对齐
-    // 0 成功；1 库存不足；2 重复下单；3 未开始；4 已结束；5 时间配置缺失
+    /**
+     * SECKILL_SCRIPT 的返回码，Lua 里只能用数字，Java 侧用常量对齐
+     * 0 成功；1 库存不足；2 重复下单；3 未开始；4 已结束；5 时间配置缺失
+     */
     private static final int SECKILL_RESULT_SUCCESS = 0;
     private static final int SECKILL_RESULT_STOCK_EMPTY = 1;
     private static final int SECKILL_RESULT_DUPLICATE = 2;
@@ -62,11 +88,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private static final int SECKILL_RESULT_ENDED = 4;
     private static final int SECKILL_RESULT_TIME_MISSING = 5;
 
+
     /**
-     * 秒杀资格校验的 Lua 脚本：时间窗、库存、一人一单判断、扣库存、记录下单用户，
-     * 全部在一次脚本执行中原子完成，中间不会插入其他客户端的命令。
-     * KEYS[1]：库存 key；KEYS[2]：下单用户集合 key；KEYS[3]：时间窗 Hash key
-     * ARGV[1]：用户 id；ARGV[2]：key 过期缓冲秒数
+     * 秒杀资格校验：时间窗、库存、一人一单判断、扣库存、记录下单用户，
+     * 全部在一次脚本执行中原子完成
+     * KEYS[1]：库存 key； KEYS[2]：下单用户集合 key； KEYS[3]：时间窗 Hash key
+     * ARGV[1]：用户 id； ARGV[2]：key 过期缓冲秒数
      */
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT = new DefaultRedisScript<>(
             // 用 Redis 服务端时间比较，避免多台应用服务器本地时钟不一致
@@ -77,14 +104,18 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     "if beginTime == nil or endTime == nil then return 5 end; " +
                     "if now < beginTime then return 3 end; " +
                     "if now > endTime then return 4 end; " +
+
                     // key 不存在时 get 返回 false，tonumber(false) 为 nil，同样按库存不足处理
                     "local stock = tonumber(redis.call('get', KEYS[1])); " +
                     "if stock == nil or stock <= 0 then return 1 end; " +
+
                     // Set 中已存在该用户，说明已经下过单
                     "if redis.call('sismember', KEYS[2], ARGV[1]) == 1 then return 2 end; " +
+
                     // 扣减库存并记录下单用户
                     "redis.call('incrby', KEYS[1], -1); " +
                     "redis.call('sadd', KEYS[2], ARGV[1]); " +
+
                     // 首次 sadd 创建的 Set 没有过期时间；此处一定满足 now <= endTime，
                     // 所以 TTL = 剩余活动时间 + 缓冲，且只设置一次（后续 sadd 不会不断续期）
                     "if redis.call('ttl', KEYS[2]) < 0 then " +
@@ -93,11 +124,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     "return 0",
             Long.class);
 
+
     /**
-     * 秒杀失败回补脚本：把 Lua 预占的库存和用户标记原样撤回。
+     * 秒杀失败回补：把 Lua 预占的库存和用户标记原样撤回。
      * 生成订单id失败，生成订单id后入队失败，扣减库存失败(tb_seckill_voucher)，订单落库抛异常(tb_voucher_order)
-     * 只有确定订单不会落库时才调用，且每条失败订单只能调用一次，否则库存会被多加。
-     * KEYS[1]：库存 key；KEYS[2]：下单用户集合 key
+     * KEYS[1]：库存 key； KEYS[2]：下单用户集合 key
      * ARGV[1]：用户 id
      */
     private static final DefaultRedisScript<Long> SECKILL_ROLLBACK_SCRIPT = new DefaultRedisScript<>(
@@ -227,8 +258,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
      * 异步落库：订单已在 Redis 侧校验并扣减过，这里只负责写 MySQL。
      * 一人一单已由 Lua 的 sismember 保证，无需再加分布式锁。
      * 由后台线程通过代理调用，事务才生效。
-     *
-     * @return true 落库成功；false 数据库库存不足，调用方需要回补 Redis 预占
      */
     @Override
     @Transactional
