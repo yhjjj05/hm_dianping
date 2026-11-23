@@ -13,6 +13,8 @@ hmdp:
   login:
     # 是否在日志中输出验证码明文，仅开发环境开启，生产环境必须保持 false
     code-log-enabled: false
+  # 图片上传根目录，最终路径会再拼上 /blogs/xx/yy/uuid.后缀
+  upload-dir: "D:/IDEA/hm-dianping/frontend/imgs/"
 logging:
   level:
     com.hmdp: debug
