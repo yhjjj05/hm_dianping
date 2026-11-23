@@ -10,18 +10,24 @@ import com.hmdp.entity.User;
 import com.hmdp.mapper.BlogMapper;
 import com.hmdp.service.IBlogService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.service.IShopService;
 import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.SystemConstants;
 import com.hmdp.utils.UserHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -32,12 +38,20 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
     private final IUserService userService;
 
+    private final IShopService shopService;
+
     private final StringRedisTemplate stringRedisTemplate;
 
     /**
      * Redis 回滚重试次数：ZADD / ZREM 幂等，失败可安全重试
      */
     private static final int REDIS_ROLLBACK_RETRY_TIMES = 3;
+
+    /**
+     * 笔记作者已被删除时的默认展示
+     */
+    private static final String DEFAULT_AUTHOR_NAME = "用户已注销";
+    private static final String DEFAULT_AUTHOR_ICON = "/imgs/icons/default-icon.png";
 
     /**
      * 取消点赞：ZREM 后集合为空则删除 key，避免空 ZSet 永久残留
@@ -55,6 +69,82 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
 
     /**
+     * 发布探店笔记：校验参数并保存，返回笔记 id
+     */
+    @Override
+    public Result saveBlog(Blog blog) {
+        // 1.参数校验
+        if (blog == null) {
+            return Result.fail("笔记内容不能为空");
+        }
+        if (StrUtil.isBlank(blog.getTitle())) {
+            return Result.fail("标题不能为空");
+        }
+        if (blog.getTitle().length() > 255) {
+            return Result.fail("标题不能超过 255 个字符");
+        }
+        if (StrUtil.isBlank(blog.getContent())) {
+            return Result.fail("内容不能为空");
+        }
+        if (blog.getContent().length() > 2048) {
+            return Result.fail("内容不能超过 2048 个字符");
+        }
+        if (StrUtil.isBlank(blog.getImages())) {
+            return Result.fail("请至少上传一张图片");
+        }
+        if (blog.getImages().length() > 2048) {
+            return Result.fail("图片信息过长");
+        }
+        long imageCount = Arrays.stream(blog.getImages().split(","))
+                .filter(StrUtil::isNotBlank)
+                .count();
+        if (imageCount == 0) {
+            return Result.fail("请至少上传一张图片");
+        }
+        if (imageCount > 9) {
+            return Result.fail("最多上传 9 张图片");
+        }
+        if (blog.getShopId() == null || blog.getShopId() <= 0) {
+            return Result.fail("店铺信息无效");
+        }
+        if (shopService.getById(blog.getShopId()) == null) {
+            return Result.fail("店铺不存在");
+        }
+
+        // 2.获取登录用户
+        UserDTO user = UserHolder.getUser();
+        blog.setUserId(user.getId());
+
+        // 3.保存探店博文
+        if (!save(blog)) {
+            return Result.fail("发布失败，请稍后重试");
+        }
+
+        // 4.返回id
+        return Result.ok(blog.getId());
+    }
+
+
+    /**
+     * 分页查询当前登录用户的笔记
+     */
+    @Override
+    public Result queryMyBlog(Integer current) {
+        // 获取登录用户
+        UserDTO user = UserHolder.getUser();
+
+        // 根据用户查询
+        Page<Blog> page = query()
+                .eq("user_id", user.getId())
+                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
+
+        // 获取当前页数据
+        List<Blog> records = page.getRecords();
+        return Result.ok(records);
+    }
+
+
+    /**
      * 分页查询热门笔记（按点赞数倒序），并填充作者昵称和头像
      */
     @Override
@@ -67,13 +157,61 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         // 获取当前页数据
         List<Blog> records = page.getRecords();
 
-        // 查询用户
-        records.forEach(blog -> {
-            this.queryBlogUser(blog);
-            this.isBlogLiked(blog);
-        });
+        // 批量填充作者信息和当前用户的点赞状态
+        fillBlogUserBatch(records);
+        fillBlogLikedBatch(records);
 
         return Result.ok(records);
+    }
+
+    /**
+     * 批量填充笔记作者昵称和头像
+     */
+    private void fillBlogUserBatch(List<Blog> blogs) {
+        if (blogs.isEmpty()) {
+            return;
+        }
+
+        List<Long> userIds = blogs.stream()
+                .map(Blog::getUserId)
+                .distinct()
+                .collect(Collectors.toList());
+
+        // 一次 IN 查询取回全部作者，避免每条笔记单独查一次用户
+        Map<Long, User> userMap = userService.listByIds(userIds).stream()
+                .collect(Collectors.toMap(User::getId, user -> user));
+
+        blogs.forEach(blog -> fillBlogUser(blog, userMap.get(blog.getUserId())));
+    }
+
+    /**
+     * 批量填充当前用户对这页笔记的点赞状态
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void fillBlogLikedBatch(List<Blog> blogs) {
+        UserDTO user = UserHolder.getUser();
+
+        if (user == null || blogs.isEmpty()) {
+            return;
+        }
+
+        String member = user.getId().toString();
+
+        // pipeline 一次发出所有 ZSCORE，结果按命令顺序返回，避免逐条往返
+        // 用 pipeline 而不是 MULTI，pipeline 更轻（这里只读）；MULTI 是事务语义，没必要。
+        List<Object> scores = stringRedisTemplate.executePipelined(new SessionCallback<Object>() {
+            @Override
+            public Object execute(RedisOperations operations) {
+                for (Blog blog : blogs) {
+                    operations.opsForZSet().score(RedisConstants.BLOG_LIKED_KEY + blog.getId(), member);
+                }
+                return null;
+            }
+        });
+
+        for (int i = 0; i < blogs.size(); i++) {
+            blogs.get(i).setIsLike(scores.get(i) != null);
+        }
     }
 
 
@@ -89,20 +227,30 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         }
 
         queryBlogUser(blog);
-
         isBlogLiked(blog);
 
         return Result.ok(blog);
     }
 
-
     /**
      * 查询笔记作者，填充昵称和头像
      */
     private void queryBlogUser(Blog blog) {
-        Long userId = blog.getUserId();
+        // 查的是tb_blog
+        User user = userService.getById(blog.getUserId());
+        fillBlogUser(blog, user);
+    }
 
-        User user = userService.getById(userId);
+    /**
+     * 填充笔记作者昵称和头像，作者不存在时使用默认值
+     */
+    private void fillBlogUser(Blog blog, User user) {
+        if (user == null) {
+            blog.setName(DEFAULT_AUTHOR_NAME);
+            blog.setIcon(DEFAULT_AUTHOR_ICON);
+            return;
+        }
+
         blog.setName(user.getNickName());
         blog.setIcon(user.getIcon());
     }
@@ -261,13 +409,13 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
 
     /**
-     * 查询笔记点赞排行 Top5
+     * 查询最近点赞的 Top5 用户
      */
     @Override
     public Result queryBlogLikesTop5(Long id) {
-        // 1.查询top5点赞用户
+        // 1.按 score（点赞时间戳）倒序取最近点赞的 top5
         Set<String> top5 = stringRedisTemplate.opsForZSet()
-                .range(RedisConstants.BLOG_LIKED_KEY + id, 0, 4);
+                .reverseRange(RedisConstants.BLOG_LIKED_KEY + id, 0, 4);
 
         if (top5 == null || top5.isEmpty()) {
             return Result.ok(Collections.emptyList());
@@ -295,16 +443,3 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         return Result.ok(userDTOS);
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
