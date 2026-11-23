@@ -2,14 +2,17 @@ package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.Blog;
+import com.hmdp.entity.BlogComments;
 import com.hmdp.entity.User;
 import com.hmdp.mapper.BlogMapper;
 import com.hmdp.service.IBlogService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.service.IBlogCommentsService;
 import com.hmdp.service.IShopService;
 import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisConstants;
@@ -23,6 +26,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -36,9 +42,35 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IBlogService {
 
+
+    // 达人探店功能：
+    // 1. 发布笔记：校验标题/内容/图片数量/店铺，写入 tb_blog
+    // 2. 我的笔记、热门笔记：分页查询；热门榜用 IN 批量查作者、pipeline 批量查点赞状态
+    // 3. 笔记详情：不存在返回失败；作者被删时显示默认昵称头像
+    // 4. 删除笔记：只能删自己的，事务内删笔记和评论，提交后再清 Redis 点赞集合
+    // 5. 点赞 Top5：reverseRange 取最近点赞的 5 人
+    //
+    // 点赞流程：
+    // 1. 取当前用户，拼出 key 和 member
+    // 2. ZADD 尝试加入：真正新增返回 true，已存在返回 false（并刷新 score）
+    // 3. true → 点赞：DB liked +1
+    //    - DB 失败：ZREM 回滚刚加入的成员，返回失败
+    // 4. false → 已点赞，走取消：Lua 原子执行 ZREM，集合为空时顺带 DEL key，
+    //    返回真正删掉的人数
+    // 5. 删到了人 → DB liked -1
+    //    - gt("liked", 0) 防止 UNSIGNED 列被减成负数
+    //    - DB 失败：ZADD 把成员加回，返回失败
+    // 6. DB 更新失败统一走 rollbackRedis：Redis 回滚幂等、可有限重试，最终失败记日志
+    //
+    // 已知问题：ZSet 是"谁点过赞"的唯一记录。Redis 没开持久化时，重启会丢掉名单，
+    // 表现为同一用户可重复点赞、计数虚高、Top5 只剩少量头像；
+
+
     private final IUserService userService;
 
     private final IShopService shopService;
+
+    private final IBlogCommentsService blogCommentsService;
 
     private final StringRedisTemplate stringRedisTemplate;
 
@@ -122,6 +154,45 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
         // 4.返回id
         return Result.ok(blog.getId());
+    }
+
+
+    /**
+     * 删除笔记：只能删除自己的，同时清理评论和点赞集合
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Result deleteBlog(Long id) {
+        Blog blog = getById(id);
+        if (blog == null) {
+            return Result.fail("笔记不存在");
+        }
+
+        Long userId = UserHolder.getUser().getId();
+        if (!blog.getUserId().equals(userId)) {
+            return Result.fail("只能删除自己的笔记");
+        }
+
+        // 删除笔记及其评论
+        removeById(id);
+
+        blogCommentsService.remove(new QueryWrapper<BlogComments>()
+                .eq("blog_id", id));
+
+        // 事务提交后再清理点赞集合，避免事务回滚时缓存已被删除
+        // 把回调对象（afterCommit）登记到当前事务上，不会立即执行
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    stringRedisTemplate.delete(RedisConstants.BLOG_LIKED_KEY + id);
+                } catch (Exception e) {
+                    log.error("删除笔记后清理点赞集合失败，blogId={}", id, e);
+                }
+            }
+        });
+
+        return Result.ok();
     }
 
 

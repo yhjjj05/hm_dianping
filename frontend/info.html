@@ -42,7 +42,7 @@
     </div>
     <div class="basic-info">
       <div class="name">{{user.nickName}}</div>
-      <span>杭州</span>
+      <span>{{info.city || '杭州'}}</span>
       <div class="edit-btn" @click="toEdit">
         编辑资料
       </div>
@@ -58,13 +58,14 @@
   <div class="content">
     <el-tabs v-model="activeName" @tab-click="handleClick">
       <el-tab-pane label="笔记" name="1">
-        <div v-for="b in blogs" :key="b.id" class="blog-item">
+        <div v-for="b in blogs" :key="b.id" class="blog-item" @click="toBlogDetail(b)">
           <div class="blog-img"><img :src="b.images.split(',')[0]" alt=""></div>
           <div class="blog-info">
             <div class="blog-title">{{b.title}}</div>
             <div class="blog-liked"><img src="/imgs/thumbup.png" alt=""> {{b.liked}}</div>
             <div class="blog-comments"><i class="el-icon-chat-dot-round"></i> {{b.comments}}</div>
           </div>
+          <div class="blog-del" @click.stop="deleteBlog(b)">删除</div>
         </div>
       </el-tab-pane>
       <el-tab-pane label="评价" name="2">评价</el-tab-pane>
@@ -127,6 +128,23 @@
         axios.get("/blog/of/me")
           .then(({data}) => this.blogs = data)
           .catch(this.$message.error)
+      },
+      toBlogDetail(b) {
+        location.href = "/blog-detail.html?id=" + b.id
+      },
+      deleteBlog(b) {
+        this.$confirm('确定删除这条笔记吗？', '提示', {
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+          type: 'warning'
+        }).then(() => {
+          axios.delete("/blog/" + b.id)
+            .then(() => {
+              this.$message.success("删除成功");
+              this.blogs = this.blogs.filter(item => item.id !== b.id);
+            })
+            .catch(this.$message.error);
+        }).catch(() => {});
       },
       queryBlogsOfFollow(clear) {
         if (clear) {

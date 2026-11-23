@@ -23,6 +23,14 @@ public class BlogController {
     }
 
     /**
+     * 删除笔记（只能删除自己的）
+     */
+    @DeleteMapping("/{id}")
+    public Result deleteBlog(@PathVariable("id") Long id) {
+        return blogService.deleteBlog(id);
+    }
+
+    /**
      * 分页查询当前登录用户的笔记
      */
     @GetMapping("/of/me")

@@ -114,6 +114,16 @@
     box-shadow: 1px 1px 4px 1px rgba(0,0,0,0.1);
     margin-bottom: 10px;
 }
+.blog-del {
+    align-self: center;
+    padding: 4px 10px;
+    color: #ff6633;
+    border: 1px solid #ff6633;
+    border-radius: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
 .blog-img {
     width: 70px;
     height: 90px;

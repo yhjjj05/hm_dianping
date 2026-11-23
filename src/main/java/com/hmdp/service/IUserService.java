@@ -3,6 +3,7 @@ package com.hmdp.service;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.hmdp.dto.LoginFormDTO;
 import com.hmdp.dto.Result;
+import com.hmdp.dto.UserProfileUpdateDTO;
 import com.hmdp.entity.User;
 
 public interface IUserService extends IService<User> {
@@ -27,6 +28,24 @@ public interface IUserService extends IService<User> {
      * @param token 当前登录令牌
      */
     Result logout(String token);
+
+
+    /**
+     * 获取当前登录用户的最新资料
+     */
+    Result me();
+
+
+    /**
+     * 根据用户 id 查询扩展资料
+     */
+    Result info(Long userId);
+
+
+    /**
+     * 更新当前用户资料，只更新非 null 的字段
+     */
+    Result updateProfile(UserProfileUpdateDTO dto, String token);
 }
 
 

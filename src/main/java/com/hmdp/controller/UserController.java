@@ -1,16 +1,11 @@
 package com.hmdp.controller;
 
 
-import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.dto.LoginFormDTO;
 import com.hmdp.dto.Result;
-import com.hmdp.dto.UserDTO;
-import com.hmdp.entity.User;
-import com.hmdp.entity.UserInfo;
-import com.hmdp.service.IUserInfoService;
+import com.hmdp.dto.UserProfileUpdateDTO;
 import com.hmdp.service.IUserService;
 import com.hmdp.utils.AuthConstants;
-import com.hmdp.utils.UserHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -22,8 +17,6 @@ import org.springframework.web.bind.annotation.*;
 public class UserController {
 
     private final IUserService userService;
-
-    private final IUserInfoService userInfoService;
 
 
     /**
@@ -50,8 +43,6 @@ public class UserController {
 
     /**
      * 登出功能
-     *
-     * @return 无
      */
     @PostMapping("/logout")
     public Result logout(@RequestHeader(AuthConstants.TOKEN_HEADER) String token) {
@@ -59,31 +50,31 @@ public class UserController {
     }
 
 
+    /**
+     * 获取当前登录用户的最新资料
+     */
     @GetMapping("/me")
     public Result me() {
-        // 以数据库为准返回当前用户，避免返回登录时缓存在 Redis 中的旧资料
-        UserDTO current = UserHolder.getUser();
-        User user = userService.getById(current.getId());
-        if (user == null) {
-            return Result.fail("用户不存在");
-        }
-
-        return Result.ok(BeanUtil.copyProperties(user, UserDTO.class));
+        return userService.me();
     }
 
 
+    /**
+     * 根据用户 id 查询扩展资料
+     */
     @GetMapping("/info/{id}")
     public Result info(@PathVariable("id") Long userId) {
-        // 查询详情
-        UserInfo info = userInfoService.getById(userId);
-        if (info == null) {
-            // 没有详情，应该是第一次查看详情
-            return Result.ok();
-        }
-        info.setCreateTime(null);
-        info.setUpdateTime(null);
-        // 返回
-        return Result.ok(info);
+        return userService.info(userId);
+    }
+
+
+    /**
+     * 更新当前登录用户的资料
+     */
+    @PutMapping("/profile")
+    public Result updateProfile(@RequestBody UserProfileUpdateDTO dto,
+                                @RequestHeader(AuthConstants.TOKEN_HEADER) String token) {
+        return userService.updateProfile(dto, token);
     }
 }
 

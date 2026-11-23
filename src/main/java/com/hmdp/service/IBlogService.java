@@ -8,6 +8,8 @@ public interface IBlogService extends IService<Blog> {
 
     Result saveBlog(Blog blog);
 
+    Result deleteBlog(Long id);
+
     Result queryMyBlog(Integer current);
 
     Result queryHotBlog(Integer current);

@@ -9,12 +9,16 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.LoginFormDTO;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
+import com.hmdp.dto.UserProfileUpdateDTO;
 import com.hmdp.entity.User;
+import com.hmdp.entity.UserInfo;
 import com.hmdp.mapper.UserMapper;
+import com.hmdp.service.IUserInfoService;
 import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RegexUtils;
 import com.hmdp.utils.SystemConstants;
+import com.hmdp.utils.UserHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +29,8 @@ import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
+
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -39,6 +45,8 @@ import java.util.concurrent.TimeUnit;
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IUserService {
 
     private final StringRedisTemplate stringRedisTemplate;
+
+    private final IUserInfoService userInfoService;
 
     /**
      * 是否在日志中输出验证码明文，仅开发环境开启（见 application-dev.yaml）
@@ -250,6 +258,126 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     }
 
 
+    /**
+     * 获取当前登录用户的最新资料，以数据库为准
+     */
+    @Override
+    public Result me() {
+        Long userId = UserHolder.getUser().getId();
+        User user = getById(userId);
+        if (user == null) {
+            return Result.fail("用户不存在");
+        }
+
+        return Result.ok(BeanUtil.copyProperties(user, UserDTO.class));
+    }
+
+
+    /**
+     * 根据用户 id 查询扩展资料，没有记录时返回空数据
+     */
+    @Override
+    public Result info(Long userId) {
+        UserInfo info = userInfoService.getById(userId);
+        if (info == null) {
+            return Result.ok();
+        }
+
+        info.setCreateTime(null);
+        info.setUpdateTime(null);
+        return Result.ok(info);
+    }
+
+
+    /**
+     * 更新当前用户资料：昵称/头像写 tb_user，介绍/城市/性别/生日写 tb_user_info
+     * 只更新请求里非 null 的字段，tb_user_info 没有记录时新建
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Result updateProfile(UserProfileUpdateDTO dto, String token) {
+        if (dto == null) {
+            return Result.fail("资料不能为空");
+        }
+
+        if (dto.getNickName() != null) {
+            if (StrUtil.isBlank(dto.getNickName())) {
+                return Result.fail("昵称不能为空");
+            }
+
+            if (dto.getNickName().length() > 32) {
+                return Result.fail("昵称不能超过 32 个字符");
+            }
+        }
+
+        if (dto.getIntroduce() != null && dto.getIntroduce().length() > 128) {
+            return Result.fail("个人介绍不能超过 128 个字符");
+        }
+
+        if (dto.getCity() != null && dto.getCity().length() > 64) {
+            return Result.fail("城市名称不能超过 64 个字符");
+        }
+
+        Long userId = UserHolder.getUser().getId();
+
+        // 1.更新 tb_user 的昵称和头像
+        if (dto.getNickName() != null || dto.getIcon() != null) {
+            User user = new User();
+            user.setId(userId);
+            user.setNickName(dto.getNickName());
+            user.setIcon(dto.getIcon());
+
+            updateById(user);
+        }
+
+        // 2.更新 tb_user_info，没有记录时新建
+        boolean hasInfoUpdate = dto.getIntroduce() != null || dto.getCity() != null
+                || dto.getGender() != null || dto.getBirthday() != null;
+
+        if (hasInfoUpdate) {
+            UserInfo info = userInfoService.getById(userId);
+            if (info == null) {
+                info = new UserInfo();
+
+                info.setUserId(userId);
+                fillUserInfo(info, dto);
+
+                userInfoService.save(info);
+            } else {
+                fillUserInfo(info, dto);
+                userInfoService.updateById(info);
+            }
+        }
+
+        // 3.同步登录缓存里的昵称和头像，避免 UserHolder 读到旧资料
+        if (StrUtil.isNotBlank(token) && (dto.getNickName() != null || dto.getIcon() != null)) {
+            String key = RedisConstants.LOGIN_USER_KEY + token;
+
+            if (dto.getNickName() != null) {
+                stringRedisTemplate.opsForHash().put(key, "nickName", dto.getNickName());
+            }
+            if (dto.getIcon() != null) {
+                stringRedisTemplate.opsForHash().put(key, "icon", dto.getIcon());
+            }
+        }
+
+        return Result.ok();
+    }
+
+    private void fillUserInfo(UserInfo info, UserProfileUpdateDTO dto) {
+        if (dto.getIntroduce() != null) {
+            info.setIntroduce(dto.getIntroduce());
+        }
+        if (dto.getCity() != null) {
+            info.setCity(dto.getCity());
+        }
+        if (dto.getGender() != null) {
+            info.setGender(dto.getGender());
+        }
+        if (dto.getBirthday() != null) {
+            info.setBirthday(dto.getBirthday());
+        }
+    }
 }
 
 
