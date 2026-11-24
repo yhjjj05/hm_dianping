@@ -38,6 +38,7 @@ public class BlogController {
         return blogService.queryMyBlog(current);
     }
 
+
     /**
      * 分页查询热门笔记（按点赞数倒序），并填充作者昵称和头像
      */
@@ -70,6 +71,15 @@ public class BlogController {
         return blogService.queryBlogLikesTop5(id);
     }
 
+
+    /**
+     * 分页查询指定用户的笔记（他人主页）
+     */
+    @GetMapping("/of/user")
+    public Result queryBlogByUserId(@RequestParam("id") Long userId,
+                                    @RequestParam(value = "current", defaultValue = "1") Integer current) {
+        return blogService.queryBlogByUserId(userId, current);
+    }
 }
 
 

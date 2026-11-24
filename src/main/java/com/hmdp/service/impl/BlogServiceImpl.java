@@ -45,7 +45,8 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
     // 达人探店功能：
     // 1. 发布笔记：校验标题/内容/图片数量/店铺，写入 tb_blog
-    // 2. 我的笔记、热门笔记：分页查询；热门榜用 IN 批量查作者、pipeline 批量查点赞状态
+    // 2. 笔记列表：我的笔记、指定用户的笔记（他人主页）、热门笔记，均分页查询；
+    //    热门榜用 IN 批量查作者、pipeline 批量查点赞状态
     // 3. 笔记详情：不存在返回失败；作者被删时显示默认昵称头像
     // 4. 删除笔记：只能删自己的，事务内删笔记和评论，提交后再清 Redis 点赞集合
     // 5. 点赞 Top5：reverseRange 取最近点赞的 5 人
@@ -512,5 +513,22 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
         // 4.返回
         return Result.ok(userDTOS);
+    }
+
+
+    /**
+     * 分页查询指定用户的笔记（他人主页）
+     */
+    @Override
+    public Result queryBlogByUserId(Long userId, Integer current) {
+        if (userId == null) {
+            return Result.fail("用户 id 不能为空");
+        }
+
+        Page<Blog> page = query()
+                .eq("user_id", userId)
+                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
+
+        return Result.ok(page.getRecords());
     }
 }

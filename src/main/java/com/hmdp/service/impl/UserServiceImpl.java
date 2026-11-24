@@ -66,7 +66,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     //    新密码 6~32 位且不能与原密码相同，BCrypt 存储
     // 7. 忘记密码（免登录）：先用验证码原子消费证明手机号归属 → 用户不存在则失败
     //    → BCrypt 更新密码 → 清空密码错误计数（解除锁定）
-    // 8. 个人资料：me 以数据库为准并返回 hasPassword；info 读 tb_user_info；
+    // 8. 个人资料：me 以数据库为准并返回 hasPassword；queryUserById 供他人主页使用，
+    //    只回传 id/昵称/头像，不泄露手机号和密码；info 读 tb_user_info；
     //    updateProfile 写 tb_user 的昵称/头像 + tb_user_info（无记录则新建），并同步 Redis 快照
     //
     // 密码锁定：
@@ -413,6 +414,26 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         info.setCreateTime(null);
         info.setUpdateTime(null);
         return Result.ok(info);
+    }
+
+
+    /**
+     * 根据用户 id 查询公开资料（昵称、头像），不含手机号和密码
+     */
+    @Override
+    public Result queryUserById(Long userId) {
+        if (userId == null) {
+            return Result.fail("用户 id 不能为空");
+        }
+
+        User user = getById(userId);
+        if (user == null) {
+            return Result.fail("用户不存在");
+        }
+
+        // 只拷贝公开字段，手机号、密码不外泄
+        UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
+        return Result.ok(userDTO);
     }
 
 

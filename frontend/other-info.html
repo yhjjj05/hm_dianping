@@ -39,20 +39,20 @@
     </div>
     <div class="basic-info">
       <div class="name">{{user.nickName}}</div>
-      <span>杭州</span>
+      <span>{{info.city || '未知'}}</span>
     </div>
     <div class="logout-btn" @click="follow" style="text-align: center">
       {{followed ? "取消关注" : "关注"}}
     </div>
   </div>
   <div class="introduce">
-    <span v-if="info.introduce"></span>
+    <span v-if="info.introduce">{{info.introduce}}</span>
     <span v-else>这个人很懒，什么都没有留下</span>
   </div>
   <div class="content">
     <el-tabs v-model="activeName" @tab-click="handleClick">
       <el-tab-pane label="笔记" name="1">
-        <div v-for="b in blogs" :key="b.id" class="blog-item">
+        <div v-for="b in blogs" :key="b.id" class="blog-item" @click="toBlogDetail(b)">
           <div class="blog-img"><img :src="b.images.split(',')[0]" alt=""></div>
           <div class="blog-info">
             <div class="blog-title" v-html="b.title"></div>
@@ -164,6 +164,9 @@
           .catch(err => {
             this.$message.error(err);
           })
+      },
+      toBlogDetail(b) {
+        location.href = "/blog-detail.html?id=" + b.id
       },
       follow() {
         axios.put("/follow/" + this.user.id + "/" + !this.followed)

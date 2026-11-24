@@ -39,6 +39,12 @@ public interface IUserService extends IService<User> {
 
 
     /**
+     * 根据用户 id 查询公开资料（昵称、头像），不含手机号和密码
+     */
+    Result queryUserById(Long userId);
+
+
+    /**
      * 根据用户 id 查询扩展资料
      */
     Result info(Long userId);

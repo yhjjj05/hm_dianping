@@ -71,6 +71,15 @@ public class UserController {
 
 
     /**
+     * 根据用户 id 查询公开资料（昵称、头像），用于他人主页
+     */
+    @GetMapping("/{id}")
+    public Result queryUserById(@PathVariable("id") Long userId) {
+        return userService.queryUserById(userId);
+    }
+
+
+    /**
      * 更新当前登录用户的资料
      */
     @PutMapping("/profile")

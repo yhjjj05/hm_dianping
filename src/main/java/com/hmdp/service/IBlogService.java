@@ -12,6 +12,8 @@ public interface IBlogService extends IService<Blog> {
 
     Result queryMyBlog(Integer current);
 
+    Result queryBlogByUserId(Long userId, Integer current);
+
     Result queryHotBlog(Integer current);
 
     Result queryBlogById(Long id);
