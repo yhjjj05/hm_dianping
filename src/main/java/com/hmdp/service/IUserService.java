@@ -2,6 +2,8 @@ package com.hmdp.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.hmdp.dto.LoginFormDTO;
+import com.hmdp.dto.PasswordResetDTO;
+import com.hmdp.dto.PasswordUpdateDTO;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserProfileUpdateDTO;
 import com.hmdp.entity.User;
@@ -46,6 +48,18 @@ public interface IUserService extends IService<User> {
      * 更新当前用户资料，只更新非 null 的字段
      */
     Result updateProfile(UserProfileUpdateDTO dto, String token);
+
+
+    /**
+     * 设置或修改当前用户的登录密码
+     */
+    Result updatePassword(PasswordUpdateDTO dto);
+
+
+    /**
+     * 忘记密码：凭短信验证码重置密码
+     */
+    Result resetPassword(PasswordResetDTO dto);
 }
 
 

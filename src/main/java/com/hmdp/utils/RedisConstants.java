@@ -19,6 +19,13 @@ public class RedisConstants {
     public static final String LOGIN_CODE_DAILY_KEY = "login:code:daily:";
     public static final Long LOGIN_CODE_DAILY_MAX = 10L;
 
+    /** 密码登录失败次数 */
+    public static final String LOGIN_PASSWORD_FAIL_KEY = "login:pwd:fail:";
+    /** 密码最大错误次数，超过后锁定一段时间 */
+    public static final Long LOGIN_PASSWORD_MAX_FAIL = 5L;
+    /** 密码错误计数的过期时间（分钟），到期自动解锁 */
+    public static final Long LOGIN_PASSWORD_FAIL_TTL = 15L;
+
     /** 登录态，Hash 结构存用户信息 */
     public static final String LOGIN_USER_KEY = "login:token:";
     public static final Long LOGIN_USER_TTL = 30L;

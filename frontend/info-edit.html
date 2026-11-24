@@ -74,6 +74,14 @@
           <div><i class="el-icon-arrow-right"></i></div>
         </div>
       </div>
+      <div class="divider"></div>
+      <div class="info-item" @click="editPassword">
+        <div class="info-label">登录密码</div>
+        <div class="info-btn">
+          <div>{{user && user.hasPassword ? '已设置' : '未设置'}}</div>
+          <div><i class="el-icon-arrow-right"></i></div>
+        </div>
+      </div>
     </div>
 
     <div class="info-box">
@@ -105,6 +113,14 @@
     <el-date-picker v-if="dialogField === 'birthday'" v-model="form.birthday"
                     type="date" value-format="yyyy-MM-dd" placeholder="选择日期"
                     style="width: 100%"></el-date-picker>
+    <template v-if="dialogField === 'password'">
+      <el-input v-if="user.hasPassword" placeholder="请输入原密码" v-model="passwordForm.oldPassword"
+                show-password style="margin-bottom: 10px"></el-input>
+      <el-input placeholder="请输入新密码（6~32 位）" v-model="passwordForm.newPassword"
+                show-password style="margin-bottom: 10px"></el-input>
+      <el-input placeholder="请再次输入新密码" v-model="passwordForm.confirmPassword"
+                show-password></el-input>
+    </template>
     <span slot="footer">
       <el-button @click="dialogVisible = false">取消</el-button>
       <el-button type="primary" @click="saveField">保存</el-button>
@@ -138,6 +154,11 @@
       form: {
         gender: false,
         birthday: ''
+      },
+      passwordForm: {
+        oldPassword: '',
+        newPassword: '',
+        confirmPassword: ''
       }
     },
     computed: {
@@ -249,6 +270,36 @@
           this.updateProfile({city: this.info.city});
         }).catch(() => {});
       },
+      editPassword() {
+        // 已设置过密码时多显示一个原密码输入框
+        this.dialogField = 'password';
+        this.dialogTitle = this.user.hasPassword ? '修改登录密码' : '设置登录密码';
+        this.passwordForm = {oldPassword: '', newPassword: '', confirmPassword: ''};
+        this.dialogVisible = true;
+      },
+      savePassword() {
+        if (this.user.hasPassword && !this.passwordForm.oldPassword) {
+          this.$message.error('请输入原密码');
+          return;
+        }
+        const newPassword = this.passwordForm.newPassword;
+        if (!newPassword || newPassword.length < 6 || newPassword.length > 32) {
+          this.$message.error('密码长度需在 6~32 位之间');
+          return;
+        }
+        if (newPassword !== this.passwordForm.confirmPassword) {
+          this.$message.error('两次输入的密码不一致');
+          return;
+        }
+        axios.put('/user/password', {
+          oldPassword: this.passwordForm.oldPassword || '',
+          newPassword: newPassword
+        }).then(() => {
+          this.user.hasPassword = true;
+          this.$message.success('密码已保存');
+          this.dialogVisible = false;
+        }).catch(this.$message.error);
+      },
       openDialog(field) {
         this.dialogField = field;
         if (field === 'gender') {
@@ -271,6 +322,10 @@
           }
           this.info.birthday = this.form.birthday;
           this.updateProfile({birthday: this.form.birthday});
+        } else if (this.dialogField === 'password') {
+          // 密码保存是异步的，成功后才关弹窗，失败时保留用户输入
+          this.savePassword();
+          return;
         }
         this.dialogVisible = false;
       },

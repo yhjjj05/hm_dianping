@@ -4,9 +4,9 @@
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
   <title>黑马点评</title>
-  <link href="./css/login.css" rel="stylesheet">
-  <!-- 引入样式 -->
   <link rel="stylesheet" href="./css/element.css">
+  <link href="./css/main.css" rel="stylesheet">
+  <link href="./css/login.css" rel="stylesheet">
 
   <style type="text/css">
       .el-radio__input.is-checked .el-radio__inner {
@@ -15,6 +15,17 @@
       }
       .el-input__inner:focus {
           border: 1px solid #F63;
+      }
+      /* 密码登录页：表单按内容高度排布，协议沉到页面最底部 */
+      .content {
+          box-sizing: border-box;
+      }
+      .login-form {
+          height: auto;
+      }
+      .login-radio {
+          height: auto;
+          margin-top: auto;
       }
   </style>
 </head>
@@ -30,10 +41,10 @@
         <el-input placeholder="请输入手机号" v-model="form.phone">
         </el-input>
         <div style="height: 5px"></div>
-        <el-input placeholder="请输入密码" v-model="form.password">
+        <el-input placeholder="请输入密码" v-model="form.password" show-password>
         </el-input>
-        <div style="text-align: center; color: #8c939d;margin: 5px 0"><a href="javascript:void(0)">忘记密码</a></div>
-        <el-button @click="login" style="width: 100%; background-color:#f63; color: #fff;">登录</el-button>
+        <div style="text-align: center; color: #8c939d;margin: 5px 0"><a href="/password-reset.html">忘记密码</a></div>
+        <el-button @click="login" :disabled="lockRemaining > 0" style="width: 100%; background-color:#f63; color: #fff;">{{ loginText }}</el-button>
         <div style="text-align: right; color:#333333; margin: 5px 0"><a href="/login.html">验证码登录</a></div>
       </div>
       <div class="login-radio">
@@ -62,13 +73,47 @@
     el: "#app",
     data: {
       radio: "1",
+      // 预先定义好字段，避免 Vue 2 对后来新增的属性感知不到（watcher 收不到变化）
       form:{
+        phone: '',
+        password: ''
+      },
+      // 密码错误达到上限后的本地倒计时，期间不发送请求
+      lockRemaining: 0,
+      lockTimer: null,
+      lockedPhone: ''
+    },
+    computed: {
+      loginText() {
+        if (this.lockRemaining <= 0) {
+          return '登录';
+        }
+        const m = Math.floor(this.lockRemaining / 60);
+        const s = this.lockRemaining % 60;
+        return (m > 0 ? m + ' 分 ' + s + ' 秒' : s + ' 秒') + '后可重试';
       }
+    },
+    watch: {
+      'form.phone'(val) {
+        // 输满 11 位且是另一个号码时才解除本地倒计时；逐字输入不会误清
+        // 服务端仍按各自号码锁定
+        const phone = (val || '').trim();
+        if (this.lockedPhone && phone.length === 11 && phone !== this.lockedPhone) {
+          this.clearLock();
+        }
+      }
+    },
+    created() {
+      this.restoreLock();
     },
     methods: {
       login(){
         if(!this.radio){
           this.$message.error("请先确认阅读用户协议！");
+          return;
+        }
+        // 锁定期间不再发请求，倒计时结束后才恢复
+        if (this.lockRemaining > 0 && this.lockedPhone === this.form.phone) {
           return;
         }
         axios.post("/user/login", this.form)
@@ -80,7 +125,61 @@
             // 跳转到首页
             location.href = "/info.html"
           })
-          .catch(err => this.$message.error(err))
+          .catch(err => {
+            this.$message.error(err);
+            this.handleLockMessage(err);
+          })
+      },
+      handleLockMessage(err) {
+        // 后端提示形如「密码错误次数过多，请 14 分钟后再试」，解析出剩余秒数
+        const m = /请\s*(\d+)\s*(分钟|秒)后再试/.exec(err || '');
+        if (!m) {
+          return;
+        }
+        const seconds = m[2] === '分钟' ? parseInt(m[1], 10) * 60 : parseInt(m[1], 10);
+        this.startLock(seconds, this.form.phone);
+      },
+      startLock(seconds, phone) {
+        this.clearLock();
+        this.lockedPhone = phone || '';
+        this.lockRemaining = seconds;
+        // 存起来，刷新页面后倒计时还在，避免刷新绕过按钮禁用
+        sessionStorage.setItem("pwdLoginLock", JSON.stringify({
+          phone: this.lockedPhone,
+          until: Date.now() + seconds * 1000
+        }));
+        this.lockTimer = setInterval(() => {
+          this.lockRemaining--;
+          if (this.lockRemaining <= 0) {
+            this.clearLock();
+          }
+        }, 1000);
+      },
+      restoreLock() {
+        const saved = sessionStorage.getItem("pwdLoginLock");
+        if (!saved) {
+          return;
+        }
+        try {
+          const lock = JSON.parse(saved);
+          const remain = Math.ceil((lock.until - Date.now()) / 1000);
+          if (remain > 0) {
+            this.startLock(remain, lock.phone);
+          } else {
+            sessionStorage.removeItem("pwdLoginLock");
+          }
+        } catch (e) {
+          sessionStorage.removeItem("pwdLoginLock");
+        }
+      },
+      clearLock() {
+        if (this.lockTimer) {
+          clearInterval(this.lockTimer);
+          this.lockTimer = null;
+        }
+        this.lockRemaining = 0;
+        this.lockedPhone = '';
+        sessionStorage.removeItem("pwdLoginLock");
       },
       goBack(){
         history.back();

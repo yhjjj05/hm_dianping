@@ -5,8 +5,11 @@ import cn.hutool.core.lang.UUID;
 import cn.hutool.core.util.DesensitizedUtil;
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.crypto.digest.BCrypt;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.LoginFormDTO;
+import com.hmdp.dto.PasswordResetDTO;
+import com.hmdp.dto.PasswordUpdateDTO;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
 import com.hmdp.dto.UserProfileUpdateDTO;
@@ -44,6 +47,33 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IUserService {
 
+
+    // 用户登录功能：
+    // 1. 发送验证码：校验手机号 → 60 秒冷却（setIfAbsent）→ 每日上限 10 次（INCR，首次设到次日零点）
+    //    → 生成 6 位码存 login:code:{phone}（2 分钟）→ 重置失败计数；开发环境日志输出明文
+    // 2. 验证码登录：校验手机号 → Lua 原子校验并消费验证码
+    //    （0 不存在 / 1 通过并删除 / -1 错误 / -2 错误次数过多）→ 按手机号查用户
+    //    → 不存在则自动注册（唯一索引兜底并发）→ 签发 token
+    // 3. 密码登录：校验手机号 → 先查 login:pwd:fail:{phone}，达到 5 次直接拒绝，不查库不跑 BCrypt
+    //    → 用户不存在或未设置密码统一提示 → BCrypt 校验（超过 32 位直接判错）
+    //    → 失败 INCR 计数，首次失败设 15 分钟 TTL，第 5 次直接返回锁定提示
+    //    → 成功删除计数 → 签发 token
+    // 4. 签发 token：UUID 生成 token → Hash 存 id/nickName/icon
+    //    → MULTI/EXEC 原子写 Hash + EXPIRE 30 分钟（避免出现没有 TTL 的 token）
+    // 5. 登录态：RefreshTokenInterceptor 解析 token 写入 UserHolder，剩余 TTL 不足 10 分钟才续期；
+    //    LoginInterceptor 对未登录请求返回 401；登出删除 token，重复登出幂等
+    // 6. 设置/修改密码（需登录）：未设置时直接设；已设置必须校验原密码，
+    //    新密码 6~32 位且不能与原密码相同，BCrypt 存储
+    // 7. 忘记密码（免登录）：先用验证码原子消费证明手机号归属 → 用户不存在则失败
+    //    → BCrypt 更新密码 → 清空密码错误计数（解除锁定）
+    // 8. 个人资料：me 以数据库为准并返回 hasPassword；info 读 tb_user_info；
+    //    updateProfile 写 tb_user 的昵称/头像 + tb_user_info（无记录则新建），并同步 Redis 快照
+    //
+    // 密码锁定：
+    // 15 分钟窗口从第一次失败开始，INCR 不续期，所以到第 5 次时可能已不足 15 分钟；
+    // passwordLockResult 用 getExpire 读实际剩余时间，提示里带「X 分钟/X 秒」，前端据此倒计时。
+
+
     private final StringRedisTemplate stringRedisTemplate;
 
     private final IUserInfoService userInfoService;
@@ -58,7 +88,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
      * 校验并消费验证码，同时统计错误次数。
      * KEYS[1]：验证码 key；KEYS[2]：错误次数 key
      * ARGV[1]：用户输入的验证码；ARGV[2]：最大错误次数；ARGV[3]：错误次数 key 的兜底 TTL（秒）
-     * 返回：0 验证码不存在；1 校验通过并删除；-1 验证码错误；-2 错误次数过多，验证码已作废
+     * 0 验证码不存在；1 校验通过并删除；-1 验证码错误；-2 错误次数过多，验证码已作废
      */
     private static final DefaultRedisScript<Long> VERIFY_CODE_SCRIPT = new DefaultRedisScript<>(
             "local cacheCode = redis.call('get', KEYS[1]); " +
@@ -154,24 +184,85 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
             return Result.fail("手机号格式错误");
         }
 
-        // 校验验证码：匹配则原子删除，保证只能用一次；错误次数过多则作废验证码
-        String code = loginForm.getCode();
-        Long verifyResult = stringRedisTemplate.execute(
-                VERIFY_CODE_SCRIPT,
-                Arrays.asList(
-                        RedisConstants.LOGIN_CODE_KEY + phone,
-                        RedisConstants.LOGIN_CODE_FAIL_KEY + phone),
-                code == null ? "" : code,
-                String.valueOf(RedisConstants.LOGIN_CODE_MAX_FAIL),
-                String.valueOf(RedisConstants.LOGIN_CODE_TTL * 60));
+        // 传了密码就走密码登录，否则走验证码登录
+        if (StrUtil.isNotBlank(loginForm.getPassword())) {
+            return loginByPassword(phone, loginForm.getPassword());
+        }
 
-        if (verifyResult == null || verifyResult != 1L) {
-            if (verifyResult != null && verifyResult == -2L) {
-                return Result.fail("验证码错误次数过多，请重新获取");
+        if (StrUtil.isBlank(loginForm.getCode())) {
+            return Result.fail("请输入验证码或密码");
+        }
+
+        return loginByCode(phone, loginForm.getCode());
+    }
+
+    /**
+     * 密码登录：只允许已设置密码的老用户登录，不自动注册
+     */
+    private Result loginByPassword(String phone, String password) {
+        String failKey = RedisConstants.LOGIN_PASSWORD_FAIL_KEY + phone;
+
+        // 错误次数达到上限直接拒绝，key 到期后自动解锁
+        String failCount = stringRedisTemplate.opsForValue().get(failKey);
+        if (failCount != null && Long.parseLong(failCount) >= RedisConstants.LOGIN_PASSWORD_MAX_FAIL) {
+            return passwordLockResult(failKey);
+        }
+
+        User user = query().eq("phone", phone).one();
+
+        // 用户不存在或未设置密码时统一提示，且不自动注册
+        if (user == null || StrUtil.isBlank(user.getPassword())) {
+            return Result.fail("该账号未设置密码，请使用验证码登录后设置");
+        }
+
+        // 超长密码直接判错，避免把超大字符串交给 BCrypt；正常密码最长 32 位
+        if (password.length() > 32 || !BCrypt.checkpw(password, user.getPassword())) {
+            // 记录失败次数；首次失败时设置过期时间，之后在同一次窗口内累加
+            Long fails = stringRedisTemplate.opsForValue().increment(failKey);
+
+            // 首次输错就创建key了，就开始15min倒计时了，所以passwordLockResult要计算ttl
+            // 而不是直接返回“15分钟后重试”
+            if (fails != null && fails == 1L) {
+                stringRedisTemplate.expire(failKey, RedisConstants.LOGIN_PASSWORD_FAIL_TTL, TimeUnit.MINUTES);
             }
 
-            // 放回0或-1，验证码不存在/已过期/已作废 或 验证码错误，但次数未满5
-            return Result.fail("验证码错误");
+            // 本次刚好达到上限，直接返回锁定提示，让前端马上进入倒计时
+            if (fails != null && fails >= RedisConstants.LOGIN_PASSWORD_MAX_FAIL) {
+                return passwordLockResult(failKey);
+            }
+
+            return Result.fail("手机号或密码错误");
+        }
+
+        // 登录成功清除失败计数
+        stringRedisTemplate.delete(failKey);
+
+        return issueToken(user);
+    }
+
+    /**
+     * 密码错误达到上限后的提示，带上剩余锁定时间，方便前端倒计时
+     */
+    private Result passwordLockResult(String failKey) {
+        Long ttl = stringRedisTemplate.getExpire(failKey, TimeUnit.SECONDS);
+        long seconds = (ttl != null && ttl > 0) ? ttl : RedisConstants.LOGIN_PASSWORD_FAIL_TTL * 60;
+
+        // 向上取整
+        // 还剩14分59秒，向下取整会说「请14分钟后再试」，用户14分钟后回来仍被锁，会以为没生效；向上取整宁可多说几十秒。
+        String wait = seconds >= 60 ? ((seconds + 59) / 60) + " 分钟" : seconds + " 秒";
+        return Result.fail("密码错误次数过多，请 " + wait + "后再试");
+    }
+
+
+    /**
+     * 验证码登录：校验并消费验证码，用户不存在时自动注册
+     */
+    private Result loginByCode(String phone, String code) {
+        // 校验验证码：匹配则原子删除，保证只能用一次；错误次数过多则作废验证码
+        Long verifyResult = consumeLoginCode(phone, code);
+
+        if (verifyResult == null || verifyResult != 1L) {
+            return codeFailResult(verifyResult);
         }
 
         // 一致，根据手机号查数据库
@@ -187,6 +278,51 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
             }
         }
 
+        return issueToken(user);
+    }
+
+    /**
+     * 校验并消费短信验证码：匹配则原子删除，保证只能用一次；错误次数过多则作废验证码
+     */
+    private Long consumeLoginCode(String phone, String code) {
+        return stringRedisTemplate.execute(
+                VERIFY_CODE_SCRIPT,
+                Arrays.asList(
+                        RedisConstants.LOGIN_CODE_KEY + phone,
+                        RedisConstants.LOGIN_CODE_FAIL_KEY + phone),
+                code == null ? "" : code,
+                String.valueOf(RedisConstants.LOGIN_CODE_MAX_FAIL),
+                String.valueOf(RedisConstants.LOGIN_CODE_TTL * 60));
+    }
+
+    /**
+     * 把验证码校验结果转换成给前端的提示
+     */
+    private Result codeFailResult(Long verifyResult) {
+        if (verifyResult != null && verifyResult == -2L) {
+            return Result.fail("验证码错误次数过多，请重新获取");
+        }
+
+        // 返回0或-1：验证码不存在/已过期/已作废 或 验证码错误，但次数未满上限
+        return Result.fail("验证码错误");
+    }
+
+    private User createUserWithPhone(String phone) {
+        // 创建用户
+        User user = new User();
+        user.setPhone(phone);
+        user.setNickName(SystemConstants.USER_NICK_NAME_PREFIX + RandomUtil.randomString(8));
+
+        // 保存用户
+        save(user);
+
+        return user;
+    }
+
+    /**
+     * 为已确认身份的用户签发登录令牌
+     */
+    private Result issueToken(User user) {
         // 保存用户信息到redis
         // 随机生成token，作为登录令牌
         String token = UUID.randomUUID().toString(true);
@@ -208,18 +344,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         // 返回token
         return Result.ok(token);
-    }
-
-    private User createUserWithPhone(String phone) {
-        // 创建用户
-        User user = new User();
-        user.setPhone(phone);
-        user.setNickName(SystemConstants.USER_NICK_NAME_PREFIX + RandomUtil.randomString(8));
-
-        // 保存用户
-        save(user);
-
-        return user;
     }
 
     /**
@@ -269,7 +393,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
             return Result.fail("用户不存在");
         }
 
-        return Result.ok(BeanUtil.copyProperties(user, UserDTO.class));
+        UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
+        // 密码明文不回传，只告诉前端是否已设置
+        userDTO.setHasPassword(StrUtil.isNotBlank(user.getPassword()));
+        return Result.ok(userDTO);
     }
 
 
@@ -377,6 +504,88 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (dto.getBirthday() != null) {
             info.setBirthday(dto.getBirthday());
         }
+    }
+
+
+    /**
+     * 设置或修改登录密码：未设置过时直接设置，已有密码时必须校验原密码
+     */
+    @Override
+    public Result updatePassword(PasswordUpdateDTO dto) {
+        if (dto == null || StrUtil.isBlank(dto.getNewPassword())) {
+            return Result.fail("新密码不能为空");
+        }
+
+        String newPassword = dto.getNewPassword();
+        if (newPassword.length() < 6 || newPassword.length() > 32) {
+            return Result.fail("密码长度需在 6~32 位之间");
+        }
+
+        Long userId = UserHolder.getUser().getId();
+        User user = getById(userId);
+        if (user == null) {
+            return Result.fail("用户不存在");
+        }
+
+        if (StrUtil.isNotBlank(user.getPassword())) {
+            if (StrUtil.isBlank(dto.getOldPassword())
+                    || !BCrypt.checkpw(dto.getOldPassword(), user.getPassword())) {
+                return Result.fail("原密码错误");
+            }
+
+            if (BCrypt.checkpw(newPassword, user.getPassword())) {
+                return Result.fail("新密码不能与原密码相同");
+            }
+        }
+
+        User update = new User();
+        update.setId(userId);
+        update.setPassword(BCrypt.hashpw(newPassword, BCrypt.gensalt()));
+        updateById(update);
+
+        return Result.ok();
+    }
+
+    /**
+     * 忘记密码：凭短信验证码重置密码，不要求原密码
+     * 验证码即身份凭证，复用登录验证码的发送冷却、次数上限和一次性消费
+     */
+    @Override
+    public Result resetPassword(PasswordResetDTO dto) {
+        if (dto == null) {
+            return Result.fail("参数不能为空");
+        }
+
+        String phone = dto.getPhone();
+        if (RegexUtils.isPhoneInvalid(phone)) {
+            return Result.fail("手机号格式错误");
+        }
+
+        String newPassword = dto.getNewPassword();
+        if (StrUtil.isBlank(newPassword) || newPassword.length() < 6 || newPassword.length() > 32) {
+            return Result.fail("密码长度需在 6~32 位之间");
+        }
+
+        // 先校验验证码：通过后会立即删除，避免被重复用来重置
+        Long verifyResult = consumeLoginCode(phone, dto.getCode());
+        if (verifyResult == null || verifyResult != 1L) {
+            return codeFailResult(verifyResult);
+        }
+
+        User user = query().eq("phone", phone).one();
+        if (user == null) {
+            return Result.fail("该手机号未注册");
+        }
+
+        User update = new User();
+        update.setId(user.getId());
+        update.setPassword(BCrypt.hashpw(newPassword, BCrypt.gensalt()));
+        updateById(update);
+
+        // 重置成功顺带解掉密码错误锁定，避免用户改完密码仍被锁
+        stringRedisTemplate.delete(RedisConstants.LOGIN_PASSWORD_FAIL_KEY + phone);
+
+        return Result.ok();
     }
 }
 

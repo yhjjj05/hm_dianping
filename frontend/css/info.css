@@ -64,10 +64,11 @@
     box-shadow: 0 1px 2px 1px rgba(0, 0, 0, 0.04);
 }
 .logout-btn{
-    width: 18%;
+    width: 12%;
     margin-top: 8px;
     height: 20px;
     line-height: 20px;
+    text-align: center;
     color: white;
     padding: 0 2px;
     border-radius: 3px;

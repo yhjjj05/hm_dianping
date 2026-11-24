@@ -26,7 +26,9 @@ public class MvcConfig implements WebMvcConfigurer {
                         "/upload/**",
                         "/blog/hot",
                         "/user/code",
-                        "/user/login"
+                        "/user/login",
+                        // 忘记密码重置：未登录用户也要能访问，凭验证码证明手机号归属
+                        "/user/password/reset"
                 ).order(1);
 
         // 身份解析 + 续期

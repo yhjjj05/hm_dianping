@@ -2,6 +2,8 @@ package com.hmdp.controller;
 
 
 import com.hmdp.dto.LoginFormDTO;
+import com.hmdp.dto.PasswordResetDTO;
+import com.hmdp.dto.PasswordUpdateDTO;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserProfileUpdateDTO;
 import com.hmdp.service.IUserService;
@@ -76,26 +78,24 @@ public class UserController {
                                 @RequestHeader(AuthConstants.TOKEN_HEADER) String token) {
         return userService.updateProfile(dto, token);
     }
+
+
+    /**
+     * 设置或修改当前登录用户的密码
+     */
+    @PutMapping("/password")
+    public Result updatePassword(@RequestBody PasswordUpdateDTO dto) {
+        return userService.updatePassword(dto);
+    }
+
+
+    /**
+     * 忘记密码：凭短信验证码重置密码（无需登录）
+     */
+    @PostMapping("/password/reset")
+    public Result resetPassword(@RequestBody PasswordResetDTO dto) {
+        return userService.resetPassword(dto);
+    }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
