@@ -1,11 +1,13 @@
 package com.hmdp.controller;
 
 
+import com.hmdp.dto.BlogSubmitDTO;
 import com.hmdp.dto.Result;
-import com.hmdp.entity.Blog;
 import com.hmdp.service.IBlogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+
+import javax.validation.Valid;
 
 @RestController
 @RequestMapping("/blog")
@@ -14,13 +16,15 @@ public class BlogController {
 
     private final IBlogService blogService;
 
+
     /**
      * 发布探店笔记，返回笔记 id
      */
     @PostMapping
-    public Result saveBlog(@RequestBody Blog blog) {
-        return blogService.saveBlog(blog);
+    public Result saveBlog(@Valid @RequestBody BlogSubmitDTO blogDTO) {
+        return blogService.saveBlog(blogDTO);
     }
+
 
     /**
      * 删除笔记（只能删除自己的）
@@ -29,6 +33,7 @@ public class BlogController {
     public Result deleteBlog(@PathVariable("id") Long id) {
         return blogService.deleteBlog(id);
     }
+
 
     /**
      * 分页查询当前登录用户的笔记
@@ -47,6 +52,7 @@ public class BlogController {
         return blogService.queryHotBlog(current);
     }
 
+
     /**
      * 根据 id 查询笔记详情，不存在则返回失败，并填充作者昵称和头像
      */
@@ -55,6 +61,7 @@ public class BlogController {
         return blogService.queryBlogById(id);
     }
 
+
     /**
      * 点赞笔记
      */
@@ -62,6 +69,7 @@ public class BlogController {
     public Result likeBlog(@PathVariable("id") Long id) {
         return blogService.likeBlog(id);
     }
+
 
     /**
      * 查询最近点赞的 Top5 用户

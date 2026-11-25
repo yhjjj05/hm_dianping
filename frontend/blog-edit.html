@@ -107,7 +107,7 @@
       },
       submitBlog() {
         let {...data} = this.params;
-        data.images = this.fileList.join(",");
+        data.images = this.fileList;
         data.shopId = this.selectedShop.id;
         axios.post("/blog", data)
           .then(resp => location.href = "/info.html")

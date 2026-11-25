@@ -4,6 +4,7 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.hmdp.dto.BlogSubmitDTO;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.Blog;
@@ -30,7 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -102,58 +102,37 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
 
     /**
-     * 发布探店笔记：校验参数并保存，返回笔记 id
+     * 发布探店笔记：字段格式校验由 BlogSubmitDTO 上的注解完成，这里只做业务校验并保存
      */
     @Override
-    public Result saveBlog(Blog blog) {
-        // 1.参数校验
-        if (blog == null) {
-            return Result.fail("笔记内容不能为空");
-        }
-        if (StrUtil.isBlank(blog.getTitle())) {
-            return Result.fail("标题不能为空");
-        }
-        if (blog.getTitle().length() > 255) {
-            return Result.fail("标题不能超过 255 个字符");
-        }
-        if (StrUtil.isBlank(blog.getContent())) {
-            return Result.fail("内容不能为空");
-        }
-        if (blog.getContent().length() > 2048) {
-            return Result.fail("内容不能超过 2048 个字符");
-        }
-        if (StrUtil.isBlank(blog.getImages())) {
-            return Result.fail("请至少上传一张图片");
-        }
-        if (blog.getImages().length() > 2048) {
-            return Result.fail("图片信息过长");
-        }
-        long imageCount = Arrays.stream(blog.getImages().split(","))
-                .filter(StrUtil::isNotBlank)
-                .count();
-        if (imageCount == 0) {
-            return Result.fail("请至少上传一张图片");
-        }
-        if (imageCount > 9) {
-            return Result.fail("最多上传 9 张图片");
-        }
-        if (blog.getShopId() == null || blog.getShopId() <= 0) {
-            return Result.fail("店铺信息无效");
-        }
-        if (shopService.getById(blog.getShopId()) == null) {
+    public Result saveBlog(BlogSubmitDTO dto) {
+        // 1.业务校验：店铺必须存在
+        if (shopService.getById(dto.getShopId()) == null) {
             return Result.fail("店铺不存在");
         }
 
-        // 2.获取登录用户
-        UserDTO user = UserHolder.getUser();
-        blog.setUserId(user.getId());
+        // 2.拼回数据库要求的逗号分隔格式，并防止超长路径撞 varchar(2048)
+        String images = String.join(",", dto.getImages());
+        if (images.length() > 2048) {
+            return Result.fail("图片信息过长");
+        }
 
-        // 3.保存探店博文
+        // 3.组装实体：显式赋值，避免 copyProperties 按名拷贝时静默丢字段
+        Blog blog = new Blog();
+        blog.setTitle(dto.getTitle());
+        blog.setContent(dto.getContent());
+        blog.setImages(images);
+        blog.setShopId(dto.getShopId());
+
+        // 4.用户 id 由服务端填充，不接受客户端传入
+        blog.setUserId(UserHolder.getUser().getId());
+
+        // 5.保存探店博文
         if (!save(blog)) {
             return Result.fail("发布失败，请稍后重试");
         }
 
-        // 4.返回id
+        // 6.返回id
         return Result.ok(blog.getId());
     }
 
