@@ -1,5 +1,6 @@
 package com.hmdp.utils;
 
+import com.hmdp.common.constant.RedisConstants;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;

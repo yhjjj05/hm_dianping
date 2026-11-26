@@ -1,7 +1,6 @@
-package com.hmdp.utils;
+package com.hmdp.common;
 
-import com.hmdp.dto.UserDTO;
-import com.hmdp.entity.User;
+import com.hmdp.pojo.dto.UserDTO;
 
 public class UserHolder {
     private static final ThreadLocal<UserDTO> tl = new ThreadLocal<>();

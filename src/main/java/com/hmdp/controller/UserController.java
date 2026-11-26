@@ -1,13 +1,13 @@
 package com.hmdp.controller;
 
 
-import com.hmdp.dto.LoginFormDTO;
-import com.hmdp.dto.PasswordResetDTO;
-import com.hmdp.dto.PasswordUpdateDTO;
-import com.hmdp.dto.Result;
-import com.hmdp.dto.UserProfileUpdateDTO;
+import com.hmdp.pojo.dto.LoginFormDTO;
+import com.hmdp.pojo.dto.PasswordResetDTO;
+import com.hmdp.pojo.dto.PasswordUpdateDTO;
+import com.hmdp.common.Result;
+import com.hmdp.pojo.dto.UserProfileUpdateDTO;
 import com.hmdp.service.IUserService;
-import com.hmdp.utils.AuthConstants;
+import com.hmdp.common.constant.AuthConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;

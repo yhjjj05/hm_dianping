@@ -1,8 +1,8 @@
 package com.hmdp.service;
 
-import com.hmdp.dto.BlogSubmitDTO;
-import com.hmdp.dto.Result;
-import com.hmdp.entity.Blog;
+import com.hmdp.pojo.dto.BlogSubmitDTO;
+import com.hmdp.common.Result;
+import com.hmdp.pojo.entity.Blog;
 import com.baomidou.mybatisplus.extension.service.IService;
 
 public interface IBlogService extends IService<Blog> {
@@ -22,4 +22,6 @@ public interface IBlogService extends IService<Blog> {
     Result likeBlog(Long id);
 
     Result queryBlogLikesTop5(Long id);
+
+    Result queryBlogOfFollow(Long max, Integer offset);
 }

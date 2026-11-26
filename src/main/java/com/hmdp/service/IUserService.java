@@ -1,12 +1,12 @@
 package com.hmdp.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
-import com.hmdp.dto.LoginFormDTO;
-import com.hmdp.dto.PasswordResetDTO;
-import com.hmdp.dto.PasswordUpdateDTO;
-import com.hmdp.dto.Result;
-import com.hmdp.dto.UserProfileUpdateDTO;
-import com.hmdp.entity.User;
+import com.hmdp.pojo.dto.LoginFormDTO;
+import com.hmdp.pojo.dto.PasswordResetDTO;
+import com.hmdp.pojo.dto.PasswordUpdateDTO;
+import com.hmdp.common.Result;
+import com.hmdp.pojo.dto.UserProfileUpdateDTO;
+import com.hmdp.pojo.entity.User;
 
 public interface IUserService extends IService<User> {
 

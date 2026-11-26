@@ -1,8 +1,8 @@
 package com.hmdp.controller;
 
 
-import com.hmdp.dto.BlogSubmitDTO;
-import com.hmdp.dto.Result;
+import com.hmdp.pojo.dto.BlogSubmitDTO;
+import com.hmdp.common.Result;
 import com.hmdp.service.IBlogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -88,6 +88,17 @@ public class BlogController {
                                     @RequestParam(value = "current", defaultValue = "1") Integer current) {
         return blogService.queryBlogByUserId(userId, current);
     }
+
+
+    /**
+     * 滚动分页查询当前用户关注的笔记（Feed 流），按发布时间倒序返回
+     */
+    @GetMapping("/of/follow")
+    public Result queryBlogOfFollow(@RequestParam("lastId") Long max,
+                                    @RequestParam(value = "offset", defaultValue = "0") Integer offset) {
+        return blogService.queryBlogOfFollow(max, offset);
+    }
+
 }
 
 

@@ -1,4 +1,4 @@
-package com.hmdp.entity;
+package com.hmdp.pojo.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -10,59 +10,60 @@ import lombok.experimental.Accessors;
 import java.io.Serializable;
 import java.time.LocalDateTime;
 
+
 @Data
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
-@TableName("tb_blog_comments")
-public class BlogComments implements Serializable {
+@TableName("tb_voucher_order")
+public class VoucherOrder implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
     /**
      * 主键
      */
-    @TableId(value = "id", type = IdType.AUTO)
+    @TableId(value = "id", type = IdType.INPUT)
     private Long id;
 
     /**
-     * 用户id
+     * 下单的用户id
      */
     private Long userId;
 
     /**
-     * 探店id
+     * 购买的代金券id
      */
-    private Long blogId;
+    private Long voucherId;
 
     /**
-     * 关联的1级评论id，如果是一级评论，则值为0
+     * 支付方式 1：余额支付；2：支付宝；3：微信
      */
-    private Long parentId;
+    private Integer payType;
 
     /**
-     * 回复的评论id
+     * 订单状态，1：未支付；2：已支付；3：已核销；4：已取消；5：退款中；6：已退款
      */
-    private Long answerId;
+    private Integer status;
 
     /**
-     * 回复的内容
-     */
-    private String content;
-
-    /**
-     * 点赞数
-     */
-    private Integer liked;
-
-    /**
-     * 状态，0：正常，1：被举报，2：禁止查看
-     */
-    private Boolean status;
-
-    /**
-     * 创建时间
+     * 下单时间
      */
     private LocalDateTime createTime;
+
+    /**
+     * 支付时间
+     */
+    private LocalDateTime payTime;
+
+    /**
+     * 核销时间
+     */
+    private LocalDateTime useTime;
+
+    /**
+     * 退款时间
+     */
+    private LocalDateTime refundTime;
 
     /**
      * 更新时间

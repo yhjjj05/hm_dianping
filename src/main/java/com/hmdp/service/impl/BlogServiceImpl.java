@@ -4,21 +4,20 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.hmdp.dto.BlogSubmitDTO;
-import com.hmdp.dto.Result;
-import com.hmdp.dto.UserDTO;
-import com.hmdp.entity.Blog;
-import com.hmdp.entity.BlogComments;
-import com.hmdp.entity.User;
+import com.hmdp.pojo.dto.BlogSubmitDTO;
+import com.hmdp.common.Result;
+import com.hmdp.pojo.dto.ScrollResult;
+import com.hmdp.pojo.dto.UserDTO;
+import com.hmdp.pojo.entity.Blog;
+import com.hmdp.pojo.entity.BlogComments;
+import com.hmdp.pojo.entity.Follow;
+import com.hmdp.pojo.entity.User;
 import com.hmdp.mapper.BlogMapper;
-import com.hmdp.service.IBlogService;
+import com.hmdp.service.*;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.hmdp.service.IBlogCommentsService;
-import com.hmdp.service.IShopService;
-import com.hmdp.service.IUserService;
-import com.hmdp.utils.RedisConstants;
-import com.hmdp.utils.SystemConstants;
-import com.hmdp.utils.UserHolder;
+import com.hmdp.common.constant.RedisConstants;
+import com.hmdp.common.constant.SystemConstants;
+import com.hmdp.common.UserHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisOperations;
@@ -31,10 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -43,6 +39,7 @@ import java.util.stream.Collectors;
 public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IBlogService {
 
 
+    // TODO
     // 达人探店功能：
     // 1. 发布笔记：校验标题/内容/图片数量/店铺，写入 tb_blog
     // 2. 笔记列表：我的笔记、指定用户的笔记（他人主页）、热门笔记，均分页查询；
@@ -72,6 +69,8 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     private final IShopService shopService;
 
     private final IBlogCommentsService blogCommentsService;
+
+    private final IFollowService followService;
 
     private final StringRedisTemplate stringRedisTemplate;
 
@@ -125,14 +124,30 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         blog.setShopId(dto.getShopId());
 
         // 4.用户 id 由服务端填充，不接受客户端传入
-        blog.setUserId(UserHolder.getUser().getId());
+        Long userId = UserHolder.getUser().getId();
+        blog.setUserId(userId);
 
         // 5.保存探店博文
         if (!save(blog)) {
             return Result.fail("发布失败，请稍后重试");
         }
 
-        // 6.返回id
+        // 6.查询笔记作者粉丝
+        List<Follow> follows = followService.query()
+                .eq("follow_user_id", userId)
+                .list();
+
+        // 7.推送笔记id给所有粉丝
+        for (Follow follow : follows) {
+            // 7.1.获取粉丝id
+            Long followUserId = follow.getUserId();
+
+            // 7.2.推送
+            stringRedisTemplate.opsForZSet().add(RedisConstants.FEED_KEY + followUserId,
+                    blog.getId().toString(), System.currentTimeMillis());
+        }
+
+        // 8.返回id
         return Result.ok(blog.getId());
     }
 
@@ -509,5 +524,63 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
                 .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
 
         return Result.ok(page.getRecords());
+    }
+
+
+    /**
+     * 滚动分页查询当前用户关注的笔记（Feed 流），按发布时间倒序返回
+     */
+    @Override
+    public Result queryBlogOfFollow(Long max, Integer offset) {
+        // 1.获取当前用户
+        Long userId = UserHolder.getUser().getId();
+
+        // 2.查询收件箱
+        Set<ZSetOperations.TypedTuple<String>> typedTuples = stringRedisTemplate.opsForZSet()
+                .reverseRangeByScoreWithScores(RedisConstants.FEED_KEY + userId, 0, max, offset, 2);
+
+        if (typedTuples == null || typedTuples.isEmpty()) {
+            return Result.ok();
+        }
+
+        // 3.解析数据：blogId、minTime（时间戳）、offset
+        List<Long> ids = new ArrayList<>(typedTuples.size());
+
+        long minTime = 0;
+        int os = 1;
+
+        for (ZSetOperations.TypedTuple<String> tuple : typedTuples) {
+            // 获取id
+            ids.add(Long.valueOf(Objects.requireNonNull(tuple.getValue())));
+
+            // 获取分数（时间戳）
+            long time = Objects.requireNonNull(tuple.getScore()).longValue();
+            if (time == minTime) {
+                os++;
+            } else {
+                minTime = time;
+                os = 1;
+            }
+        }
+
+        // 4.根据id查询blog
+        String idStr = StrUtil.join(",", ids);
+
+        List<Blog> blogs = query()
+                .in("id", ids).last("order by field(id," + idStr + ")")
+                .list();
+
+        for (Blog blog : blogs) {
+            queryBlogUser(blog);
+            isBlogLiked(blog);
+        }
+
+        // 5.封装并返回
+        ScrollResult r = new ScrollResult();
+        r.setList(blogs);
+        r.setOffset(os);
+        r.setMinTime(minTime);
+
+        return Result.ok(r);
     }
 }

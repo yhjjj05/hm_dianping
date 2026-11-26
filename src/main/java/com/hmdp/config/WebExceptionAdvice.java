@@ -1,6 +1,6 @@
 package com.hmdp.config;
 
-import com.hmdp.dto.Result;
+import com.hmdp.common.Result;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;

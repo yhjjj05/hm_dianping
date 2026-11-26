@@ -1,6 +1,6 @@
 package com.hmdp.service;
 
-import com.hmdp.entity.UserInfo;
+import com.hmdp.pojo.entity.UserInfo;
 import com.baomidou.mybatisplus.extension.service.IService;
 
 /**

@@ -1,4 +1,4 @@
-package com.hmdp.utils;
+package com.hmdp.common.constant;
 
 /**
  * 认证相关常量

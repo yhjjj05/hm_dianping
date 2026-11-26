@@ -1,5 +1,6 @@
 package com.hmdp.utils;
 
+import com.hmdp.common.UserHolder;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import javax.servlet.http.HttpServletRequest;

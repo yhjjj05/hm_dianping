@@ -1,8 +1,8 @@
 package com.hmdp.controller;
 
 
-import com.hmdp.dto.Result;
-import com.hmdp.entity.Voucher;
+import com.hmdp.common.Result;
+import com.hmdp.pojo.entity.Voucher;
 import com.hmdp.service.IVoucherService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;

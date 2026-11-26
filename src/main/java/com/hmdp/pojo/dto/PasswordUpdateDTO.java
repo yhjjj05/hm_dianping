@@ -1,4 +1,4 @@
-package com.hmdp.dto;
+package com.hmdp.pojo.dto;
 
 import lombok.Data;
 
