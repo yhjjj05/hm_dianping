@@ -26,12 +26,12 @@ public class Follow implements Serializable {
     private Long id;
 
     /**
-     * 用户id
+     * 关注者 id（发起关注的人，即粉丝）
      */
     private Long userId;
 
     /**
-     * 关联的用户id
+     * 被关注者 id（关注了谁）
      */
     private Long followUserId;
 

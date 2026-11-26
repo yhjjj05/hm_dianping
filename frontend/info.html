@@ -26,6 +26,37 @@
       .el-tabs__content {
           height: 90%;
       }
+
+      /* 粉丝 / 关注列表 */
+      .user-scroll {
+          height: 100%;
+          overflow-y: auto;
+      }
+
+      .user-empty {
+          padding: 20px;
+          text-align: center;
+          color: #999;
+          font-size: 13px;
+      }
+
+      /* 关注 tab：上面是关注的人，下面是关注的人的笔记流 */
+      .follow-pane {
+          display: flex;
+          flex-direction: column;
+      }
+
+      .follow-pane .user-scroll {
+          height: auto;
+          max-height: 45%;
+          flex-shrink: 0;
+      }
+
+      .follow-pane .blog-list {
+          height: auto;
+          flex: 1;
+          min-height: 0;
+      }
   </style>
 
 </head>
@@ -69,8 +100,33 @@
         </div>
       </el-tab-pane>
       <el-tab-pane label="评价" name="2">评价</el-tab-pane>
-      <el-tab-pane label="粉丝(0)" name="3">粉丝(0)</el-tab-pane>
-      <el-tab-pane label="关注(0)" name="4">
+      <el-tab-pane :label="'粉丝(' + followers + ')'" name="3">
+        <div class="user-scroll">
+          <div class="follow-info" v-for="u in followersList" :key="u.id" @click="toOtherInfo(u.id)">
+            <div class="follow-info-icon">
+              <img :src="u.icon || '/imgs/icons/default-icon.png'" alt="">
+            </div>
+            <div class="follow-info-name">
+              <div class="name">{{u.nickName}}</div>
+            </div>
+            <div class="follow-info-btn">去看看</div>
+          </div>
+          <div class="user-empty" v-if="!followersList.length">还没有粉丝</div>
+        </div>
+      </el-tab-pane>
+      <el-tab-pane :label="'关注(' + followee + ')'" name="4" class="follow-pane">
+        <div class="user-scroll">
+          <div class="follow-info" v-for="u in followeeList" :key="u.id" @click="toOtherInfo(u.id)">
+            <div class="follow-info-icon">
+              <img :src="u.icon || '/imgs/icons/default-icon.png'" alt="">
+            </div>
+            <div class="follow-info-name">
+              <div class="name">{{u.nickName}}</div>
+            </div>
+            <div class="follow-info-btn">去看看</div>
+          </div>
+          <div class="user-empty" v-if="!followeeList.length">还没有关注任何人</div>
+        </div>
         <div class="blog-list" @scroll="onScroll">
           <div class="blog-box" v-for="b in blogs2" :key="b.id">
             <div class="blog-img2" @click="toBlogDetail(b)"><img :src="b.img" alt=""></div>
@@ -108,6 +164,10 @@
       user: "",
       activeName: "1",
       info: {},
+      followers: 0, // 粉丝数
+      followee: 0, // 关注数
+      followersList: [], // 粉丝列表
+      followeeList: [], // 关注列表
       blogs: [],
       blogs2: [], // 关注的人的播客
       params: {
@@ -176,6 +236,8 @@
             this.queryUserInfo();
             // 查询用户笔记
             this.queryBlogs();
+            // 查询粉丝数和关注数
+            this.queryFollowCounts();
           })
           .catch(err => {
             location.href = "login.html"
@@ -183,6 +245,14 @@
       },
       goBack() {
         history.back();
+      },
+      queryFollowCounts() {
+        axios.get("/follow/counts/" + this.user.id)
+          .then(({data}) => {
+            this.followers = data.followers;
+            this.followee = data.followee;
+          })
+          .catch(e => console.log(e))
       },
       queryUserInfo() {
         axios.get("/user/info/" + this.user.id)
@@ -213,9 +283,26 @@
           .catch(this.$message.error)
       },
       handleClick(r) {
+        if (r.name === '3') {
+          this.queryFollowersList();
+        }
         if (r.name === '4') {
+          this.queryFolloweeList();
           this.queryBlogsOfFollow(true);
         }
+      },
+      toOtherInfo(id) {
+        location.href = "/other-info.html?id=" + id
+      },
+      queryFollowersList() {
+        axios.get("/follow/followers/" + this.user.id)
+          .then(({data}) => this.followersList = data || [])
+          .catch(e => console.log(e))
+      },
+      queryFolloweeList() {
+        axios.get("/follow/followees/" + this.user.id)
+          .then(({data}) => this.followeeList = data || [])
+          .catch(e => console.log(e))
       },
       addLike(b) {
         axios.put("/blog/like/" + b.id)

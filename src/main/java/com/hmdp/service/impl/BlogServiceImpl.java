@@ -132,18 +132,18 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
             return Result.fail("发布失败，请稍后重试");
         }
 
-        // 6.查询笔记作者粉丝
-        List<Follow> follows = followService.query()
+        // 6.查询笔记作者的粉丝（tb_follow 中 follow_user_id = 作者 的行，user_id 才是粉丝）
+        List<Follow> followers = followService.query()
                 .eq("follow_user_id", userId)
                 .list();
 
         // 7.推送笔记id给所有粉丝
-        for (Follow follow : follows) {
-            // 7.1.获取粉丝id
-            Long followUserId = follow.getUserId();
+        for (Follow follower : followers) {
+            // 7.1.获取粉丝id：行里的 user_id 是关注者
+            Long followerId = follower.getUserId();
 
             // 7.2.推送
-            stringRedisTemplate.opsForZSet().add(RedisConstants.FEED_KEY + followUserId,
+            stringRedisTemplate.opsForZSet().add(RedisConstants.FEED_KEY + followerId,
                     blog.getId().toString(), System.currentTimeMillis());
         }
 
