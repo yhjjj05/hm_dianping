@@ -12,6 +12,8 @@ import com.hmdp.service.IUserService;
 import com.hmdp.common.constant.RedisConstants;
 import com.hmdp.common.UserHolder;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +25,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> implements IFollowService {
@@ -35,6 +38,11 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
      * 粉丝/关注列表一次返回的最大条数
      */
     private static final int FOLLOW_LIST_MAX = 50;
+
+    /**
+     * 共同关注最多返回的人数
+     */
+    private static final int COMMON_FOLLOW_MAX = 10;
 
 
     /**
@@ -58,7 +66,7 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
             }
 
             // 4.已关注直接返回：关注接口可能被重复触发（连点、失败重试），
-            //   不加这层判断会插入重复行，将来按 COUNT 统计粉丝数就会翻倍
+            // 不加这层判断会插入重复行，将来按 COUNT 统计粉丝数就会翻倍
             boolean alreadyFollowed = query()
                     .eq("user_id", followerId)
                     .eq("follow_user_id", followeeId)
@@ -73,23 +81,36 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
             follow.setUserId(followerId);
             follow.setFollowUserId(followeeId);
 
-            if (!save(follow)) {
-                return Result.fail("关注失败，请稍后重试");
+            try {
+                if (!save(follow)) {
+                    return Result.fail("关注失败，请稍后重试");
+                }
+            } catch (DuplicateKeyException e) {
+                // 并发下另一个请求已经插入成功，唯一索引拦下了本次插入，按"已关注"处理
+                return Result.ok();
             }
 
-            stringRedisTemplate.opsForSet()
-                    .add(RedisConstants.FOLLOWS_KEY + followerId, followeeId.toString());
+            // 6.Redis 只是共同关注的加速结构，DB 已写入成功，集合失败不影响关注结果，记日志即可
+            try {
+                stringRedisTemplate.opsForSet()
+                        .add(RedisConstants.FOLLOWS_KEY + followerId, followeeId.toString());
+            } catch (Exception e) {
+                log.error("关注成功但写入 Redis 集合失败，followerId={}, followeeId={}", followerId, followeeId, e);
+            }
         } else {
-            // 6.取关不校验目标用户：即使对方已不存在，也要能清掉自己的关注记录
-            //    链式删除会删掉所有匹配行，历史重复数据在这里被顺手清理
-            boolean isSuccess = update()
-                    .eq("user_id", followerId)
+            // 7.取关不校验目标用户：即使对方已不存在，也要能清掉自己的关注记录
+            // 链式删除会删掉所有匹配行，历史重复数据在这里被顺手清理
+            update().eq("user_id", followerId)
                     .eq("follow_user_id", followeeId)
                     .remove();
 
-            if (isSuccess) {
+            // 8.无条件清理集合：SREM 幂等，DB 删 0 行（本来就没关注）时也要清掉残留，
+            // 这是"DB 已无、Redis 仍留"唯一的自愈路径
+            try {
                 stringRedisTemplate.opsForSet()
                         .remove(RedisConstants.FOLLOWS_KEY + followerId, followeeId.toString());
+            } catch (Exception e) {
+                log.error("取关后清理 Redis 集合失败，followerId={}, followeeId={}", followerId, followeeId, e);
             }
         }
 
@@ -121,7 +142,17 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
         // 1.获取当前用户id（交集的一方）
         Long followerId = UserHolder.getUser().getId();
 
-        // 2.求交集：两个集合里存的都是各自的 followeeId
+        // 2.对方用户不存在时直接返回空，避免伪造 id 每次回源查 tb_follow（缓存穿透）
+        if (userService.getById(otherUserId) == null) {
+            return Result.ok(Collections.emptyList());
+        }
+
+        // 3.确保两边集合存在：集合是 tb_follow 的派生数据，key 丢失时先重建，
+        // 否则 SINTER 会把缺失当成空集合，直接返回"没有共同关注"
+        ensureFollowsSet(followerId);
+        ensureFollowsSet(otherUserId);
+
+        // 4.求交集：两个集合里存的都是各自的 followeeId
         Set<String> intersect = stringRedisTemplate.opsForSet()
                 .intersect(RedisConstants.FOLLOWS_KEY + followerId, RedisConstants.FOLLOWS_KEY + otherUserId);
 
@@ -129,18 +160,48 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
             return Result.ok(Collections.emptyList());
         }
 
-        // 3.解析出共同的 followeeId
+        // 5.解析出共同的 followeeId，最多取 COMMON_FOLLOW_MAX 个再查库
         List<Long> commonFolloweeIds = intersect.stream()
                 .map(Long::valueOf)
+                .limit(COMMON_FOLLOW_MAX)
                 .collect(Collectors.toList());
 
-        // 4.查询用户
+        // 6.查询用户
         List<UserDTO> commonFollowees = userService.listByIds(commonFolloweeIds)
                 .stream()
                 .map(user -> BeanUtil.copyProperties(user, UserDTO.class))
                 .collect(Collectors.toList());
 
         return Result.ok(commonFollowees);
+    }
+
+    /**
+     * 确保 follows:{userId} 集合存在：key 缺失时从 tb_follow 重建
+     */
+    private void ensureFollowsSet(Long userId) {
+        String key = RedisConstants.FOLLOWS_KEY + userId;
+
+        if (stringRedisTemplate.hasKey(key)) {
+            return;
+        }
+
+        List<String> followeeIds = query()
+                .eq("user_id", userId)
+                .list()
+                .stream()
+                .map(Follow::getFollowUserId)
+                .distinct()
+                .map(String::valueOf)
+                .collect(Collectors.toList());
+
+        // 谁都没关注时集合本来就是空的，不写空集合，下次访问还会再查一次 DB
+        if (followeeIds.isEmpty()) {
+            return;
+        }
+
+        // new String[0]告诉方法"请返回 String[]"
+        // 长度是0，因为它的内容根本用不上
+        stringRedisTemplate.opsForSet().add(key, followeeIds.toArray(new String[0]));
     }
 
 

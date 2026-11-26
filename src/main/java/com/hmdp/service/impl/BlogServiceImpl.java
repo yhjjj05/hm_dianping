@@ -59,9 +59,6 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     //    - gt("liked", 0) 防止 UNSIGNED 列被减成负数
     //    - DB 失败：ZADD 把成员加回，返回失败
     // 6. DB 更新失败统一走 rollbackRedis：Redis 回滚幂等、可有限重试，最终失败记日志
-    //
-    // 已知问题：ZSet 是"谁点过赞"的唯一记录。Redis 没开持久化时，重启会丢掉名单，
-    // 表现为同一用户可重复点赞、计数虚高、Top5 只剩少量头像；
 
 
     private final IUserService userService;
@@ -570,12 +567,11 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
                 .in("id", ids).last("order by field(id," + idStr + ")")
                 .list();
 
-        for (Blog blog : blogs) {
-            queryBlogUser(blog);
-            isBlogLiked(blog);
-        }
+        // 5.批量填充作者信息和当前用户的点赞状态
+        fillBlogUserBatch(blogs);
+        fillBlogLikedBatch(blogs);
 
-        // 5.封装并返回
+        // 6.封装并返回
         ScrollResult r = new ScrollResult();
         r.setList(blogs);
         r.setOffset(os);
