@@ -7,19 +7,25 @@ import com.hmdp.common.Result;
 import com.hmdp.pojo.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.common.constant.RedisConstants;
+import com.hmdp.common.constant.SystemConstants;
 import com.hmdp.utils.RedisData;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.geo.Distance;
+import org.springframework.data.geo.GeoResult;
+import org.springframework.data.geo.GeoResults;
+import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.Collections;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
@@ -52,6 +58,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     private final ThreadPoolTaskExecutor cacheRebuildExecutor;
 
+
     /**
      * 释放锁：只有 value 等于自己的 token 时才删除
      * GET 和 DEL 在 Redis 单线程里一次执行完，避免“判断时锁还是自己的，删除前锁已经过期被别人抢到”
@@ -63,8 +70,11 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             Long.class);
 
 
+    /**
+     * 根据id查询商铺信息
+     */
     @Override
-    public Result queryById(Long id) {
+    public Result queryShopById(Long id) {
         // 逻辑过期（防击穿）+ 写“”（防穿透）
         Shop shop = queryWithLogicalExpire(id);
         if (shop == null) {
@@ -242,6 +252,21 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
 
+    /**
+     * 新增商铺信息
+     */
+    @Override
+    public Result saveShop(Shop shop) {
+        // 写入数据库
+        save(shop);
+        // 返回店铺id
+        return Result.ok(shop.getId());
+    }
+
+
+    /**
+     * 更新商铺信息
+     */
     @Override
     public Result update(Shop shop) {
         Long id = shop.getId();
@@ -262,4 +287,87 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         return Result.ok();
     }
 
+
+    /**
+     * 根据商铺类型分页查询商铺信息
+     */
+    @Override
+    public Result queryShopByType(Integer typeId, Integer current, Double x, Double y) {
+        // 1.判断是否需要根据坐标查询
+        if (x == null || y == null) {
+            Page<Shop> page = query().eq("type_id", typeId)
+                    .page(new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE));
+
+            return Result.ok(page.getRecords());
+        }
+
+        // 2.计算分页参数
+        int from = (current - 1) * SystemConstants.DEFAULT_PAGE_SIZE;
+        int end = current * SystemConstants.DEFAULT_PAGE_SIZE;
+
+        // 3.查询redis，按照距离排序、分页
+        String key = RedisConstants.SHOP_GEO_KEY + typeId;
+
+        GeoResults<RedisGeoCommands.GeoLocation<String>> results = stringRedisTemplate.opsForGeo()
+                .search(
+                        key,
+                        GeoReference.fromCoordinate(x, y),
+                        new Distance(5000),
+                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs().includeDistance().limit(end)
+                );
+
+        // 4.解析id
+        if (results == null) {
+            return Result.ok(Collections.emptyList());
+        }
+        List<GeoResult<RedisGeoCommands.GeoLocation<String>>> list = results.getContent();
+
+        if (list.size() <= from) {
+            return Result.ok(Collections.emptyList());
+        }
+
+        // 截取从from到end的部分
+        List<Long> ids = new ArrayList<>(list.size());
+        Map<String, Distance> distanceMap = new HashMap<>(list.size());
+
+        list.stream()
+                .skip(from)
+                .forEach(result -> {
+                    // 获取商铺id
+                    String shopIdStr = result.getContent().getName();
+                    ids.add(Long.valueOf(shopIdStr));
+
+                    // 获取距离
+                    Distance distance = result.getDistance();
+                    distanceMap.put(shopIdStr, distance);
+                });
+
+        // 5.根据id查询商铺
+        String idStr = StrUtil.join(",", ids);
+
+        List<Shop> shops = query()
+                .in("id", ids).last("order by field(id," + idStr + ")")
+                .list();
+
+        for (Shop shop : shops) {
+            shop.setDistance(distanceMap.get(String.valueOf(shop.getId())).getValue());
+        }
+
+        // 6.返回
+        return Result.ok(shops);
+    }
+
+
+    /**
+     * 根据商铺名称关键字分页查询商铺信息
+     */
+    @Override
+    public Result queryShopByName(String name, Integer current) {
+        // 根据名称分页查询
+        Page<Shop> page = query()
+                .like(StrUtil.isNotBlank(name), "name", name)
+                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
+        // 返回数据
+        return Result.ok(page.getRecords());
+    }
 }
