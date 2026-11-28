@@ -216,9 +216,7 @@
             params: {offset: os, lastId: minTime || new Date().getTime() + 1}
           })
           .then(({data}) => {
-            if (!data) {
-              return;
-            }
+            // 后端空结果也返回 {list: [], ...}，list 为空时按"没有更多"处理
             let {list, ...params} = data;
             list.forEach(b => b.img = b.images.split(",")[0])
             this.blogs2 = clear ? list : this.blogs2.concat(list);

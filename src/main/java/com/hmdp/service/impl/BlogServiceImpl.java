@@ -39,14 +39,18 @@ import java.util.stream.Collectors;
 public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IBlogService {
 
 
-    // TODO
-    // 达人探店功能：
-    // 1. 发布笔记：校验标题/内容/图片数量/店铺，写入 tb_blog
+    // 笔记（达人探店）功能：
+    // 1. 发布笔记：DTO 注解校验字段、店铺必须存在、图片路径不超长 → 写 tb_blog；
+    //    再查作者粉丝，逐个 ZADD 到 feed:{followerId}（score=发布时间），
+    //    顺手 removeRange 裁剪，每个收件箱只留最近 FEED_MAX_SIZE 条
     // 2. 笔记列表：我的笔记、指定用户的笔记（他人主页）、热门笔记，均分页查询；
     //    热门榜用 IN 批量查作者、pipeline 批量查点赞状态
     // 3. 笔记详情：不存在返回失败；作者被删时显示默认昵称头像
-    // 4. 删除笔记：只能删自己的，事务内删笔记和评论，提交后再清 Redis 点赞集合
-    // 5. 点赞 Top5：reverseRange 取最近点赞的 5 人
+    // 4. 删除笔记：只能删自己的，事务内删笔记和评论；提交后（afterCommit）
+    //    删除点赞集合，并从每个粉丝的 feed 里 ZREM 这条笔记
+    // 5. 点赞 Top5：reverseRange 取最近点赞的 5 人，用 FIELD 保持顺序
+    // 6. Feed 流：滚动分页读 feed:{userId}，返回 list + minTime/offset 两个游标；
+    //    没有更多数据时也返回空 ScrollResult，前端统一按 list 判空
     //
     // 点赞流程：
     // 1. 取当前用户，拼出 key 和 member
@@ -81,6 +85,18 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
      */
     private static final String DEFAULT_AUTHOR_NAME = "用户已注销";
     private static final String DEFAULT_AUTHOR_ICON = "/imgs/icons/default-icon.png";
+
+    /**
+     * Feed 流滚动分页每页条数
+     */
+    private static final int FEED_PAGE_SIZE = 2;
+
+    /**
+     * 每个收件箱最多保留的笔记条数：超出部分按时间从旧到新裁掉，
+     * 防止 feed:{userId} 随关注对象发文无限增长
+     */
+    private static final int FEED_MAX_SIZE = 1000;
+
 
     /**
      * 取消点赞：ZREM 后集合为空则删除 key，避免空 ZSet 永久残留
@@ -138,10 +154,15 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         for (Follow follower : followers) {
             // 7.1.获取粉丝id：行里的 user_id 是关注者
             Long followerId = follower.getUserId();
+            String feedKey = RedisConstants.FEED_KEY + followerId;
 
             // 7.2.推送
-            stringRedisTemplate.opsForZSet().add(RedisConstants.FEED_KEY + followerId,
+            stringRedisTemplate.opsForZSet().add(feedKey,
                     blog.getId().toString(), System.currentTimeMillis());
+
+            // 7.3.裁剪：只保留最近 FEED_MAX_SIZE 条
+            // ZSet 按 score 升序排，0 是最旧的一条，-1 是最新的一条；0 到 -(N+1) 即"除最近 N 条外全删"
+            stringRedisTemplate.opsForZSet().removeRange(feedKey, 0, -(FEED_MAX_SIZE + 1));
         }
 
         // 8.返回id
@@ -167,19 +188,38 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
         // 删除笔记及其评论
         removeById(id);
-
         blogCommentsService.remove(new QueryWrapper<BlogComments>()
                 .eq("blog_id", id));
 
-        // 事务提交后再清理点赞集合，避免事务回滚时缓存已被删除
+        // 查询笔记作者的粉丝
+        List<Long> followerIds = followService.query()
+                .eq("follow_user_id", userId)
+                .list()
+                .stream()
+                .map(Follow::getUserId)
+                .distinct()
+                .collect(Collectors.toList());
+
+        // 事务提交后再清理缓存，避免事务回滚时缓存已被删除
         // 把回调对象（afterCommit）登记到当前事务上，不会立即执行
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
+                // 点赞集合和 feed 是两份互不相关的数据，分开捕获，一个失败不影响另一个
                 try {
                     stringRedisTemplate.delete(RedisConstants.BLOG_LIKED_KEY + id);
                 } catch (Exception e) {
                     log.error("删除笔记后清理点赞集合失败，blogId={}", id, e);
+                }
+
+                // 从每个粉丝的收件箱里摘掉这条：只删成员，不能删整个 key
+                try {
+                    for (Long followerId : followerIds) {
+                        stringRedisTemplate.opsForZSet()
+                                .remove(RedisConstants.FEED_KEY + followerId, id.toString());
+                    }
+                } catch (Exception e) {
+                    log.error("删除笔记后清理粉丝 feed 失败，blogId={}, followerIds={}", id, followerIds, e);
                 }
             }
         });
@@ -534,21 +574,26 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
         // 2.查询收件箱
         Set<ZSetOperations.TypedTuple<String>> typedTuples = stringRedisTemplate.opsForZSet()
-                .reverseRangeByScoreWithScores(RedisConstants.FEED_KEY + userId, 0, max, offset, 2);
+                .reverseRangeByScoreWithScores(RedisConstants.FEED_KEY + userId, 0, max, offset, FEED_PAGE_SIZE);
 
+        // 没有数据也返回空 ScrollResult（而不是 data=null），前端可以统一按 list 判空
         if (typedTuples == null || typedTuples.isEmpty()) {
-            return Result.ok();
+            ScrollResult empty = new ScrollResult();
+            empty.setList(Collections.emptyList());
+            empty.setMinTime(0L);
+            empty.setOffset(1);
+            return Result.ok(empty);
         }
 
         // 3.解析数据：blogId、minTime（时间戳）、offset
-        List<Long> ids = new ArrayList<>(typedTuples.size());
+        List<Long> blogIds = new ArrayList<>(typedTuples.size());
 
         long minTime = 0;
         int os = 1;
 
         for (ZSetOperations.TypedTuple<String> tuple : typedTuples) {
-            // 获取id
-            ids.add(Long.valueOf(Objects.requireNonNull(tuple.getValue())));
+            // 获取blogId
+            blogIds.add(Long.valueOf(Objects.requireNonNull(tuple.getValue())));
 
             // 获取分数（时间戳）
             long time = Objects.requireNonNull(tuple.getScore()).longValue();
@@ -561,10 +606,10 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         }
 
         // 4.根据id查询blog
-        String idStr = StrUtil.join(",", ids);
+        String idStr = StrUtil.join(",", blogIds);
 
         List<Blog> blogs = query()
-                .in("id", ids).last("order by field(id," + idStr + ")")
+                .in("id", blogIds).last("order by field(id," + idStr + ")")
                 .list();
 
         // 5.批量填充作者信息和当前用户的点赞状态

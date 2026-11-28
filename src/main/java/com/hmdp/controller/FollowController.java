@@ -16,7 +16,7 @@ public class FollowController {
     /**
      * 关注/取关指定用户
      */
-    @PutMapping("{id}/{isFollow}")
+    @PutMapping("/{id}/{isFollow}")
     public Result follow(@PathVariable("id") Long followeeId,
                          @PathVariable("isFollow") Boolean isFollow) {
         return followService.follow(followeeId, isFollow);
