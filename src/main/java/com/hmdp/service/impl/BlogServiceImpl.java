@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.pojo.dto.BlogSubmitDTO;
 import com.hmdp.common.Result;
-import com.hmdp.pojo.dto.ScrollResult;
+import com.hmdp.pojo.result.ScrollResult;
 import com.hmdp.pojo.dto.UserDTO;
 import com.hmdp.pojo.entity.Blog;
 import com.hmdp.pojo.entity.BlogComments;

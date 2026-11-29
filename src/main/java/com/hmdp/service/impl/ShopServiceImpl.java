@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.hmdp.common.Result;
+import com.hmdp.pojo.result.PageResult;
 import com.hmdp.pojo.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
@@ -58,6 +59,9 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     private final StringRedisTemplate stringRedisTemplate;
 
     private final ThreadPoolTaskExecutor cacheRebuildExecutor;
+
+    /** 附近店铺查询半径，单位米 */
+    private static final int SHOP_SEARCH_RADIUS_METERS = 5000;
 
 
     /**
@@ -348,11 +352,18 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             Page<Shop> page = query().eq("type_id", typeId)
                     .page(new Page<>(pageNo, SystemConstants.DEFAULT_PAGE_SIZE));
 
-            return Result.ok(page.getRecords());
+            return Result.ok(new PageResult<>(page.getRecords(), page.getCurrent() < page.getPages()));
         }
 
         // 3.计算分页参数
+        // 注意：GEOSEARCH 只支持 COUNT，没有 offset，
+        // 所以取第 n 页只能让 Redis 先返回最近的 end 条，再丢掉前 from 条；
+        // 拉取量随页码线性增长（第 n 页多拉 (n-1)*页大小 条）
+
+        // 要跳过的条数（0 起算的下标起点）
         int from = (pageNo - 1) * SystemConstants.DEFAULT_PAGE_SIZE;
+
+        // 从第 1 条算起总共要拿到第几条
         int end = pageNo * SystemConstants.DEFAULT_PAGE_SIZE;
 
         // 4.查询redis，按照距离排序、分页
@@ -364,19 +375,19 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                 .search(
                         key,
                         GeoReference.fromCoordinate(x, y),
-                        new Distance(5000),
+                        new Distance(SHOP_SEARCH_RADIUS_METERS),
                         RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
                                 .includeDistance().sortAscending().limit(end)
                 );
 
         // 5.解析id
         if (results == null) {
-            return Result.ok(Collections.emptyList());
+            return Result.ok(new PageResult<>(Collections.emptyList(), false));
         }
         List<GeoResult<RedisGeoCommands.GeoLocation<String>>> list = results.getContent();
 
         if (list.size() <= from) {
-            return Result.ok(Collections.emptyList());
+            return Result.ok(new PageResult<>(Collections.emptyList(), false));
         }
 
         // 截取从from到end的部分
@@ -386,7 +397,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         list.stream()
                 .skip(from)
                 .forEach(result -> {
-                    // 获取商铺id
+                    // 获取商铺id（getName()就是拿value）
                     String shopIdStr = result.getContent().getName();
                     ids.add(Long.valueOf(shopIdStr));
 
@@ -399,15 +410,18 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         String idStr = StrUtil.join(",", ids);
 
         List<Shop> shops = query()
-                .in("id", ids).last("order by field(id," + idStr + ")")
+                .in("id", ids)
+                .last("order by field(id," + idStr + ")")
                 .list();
 
         for (Shop shop : shops) {
             shop.setDistance(distanceMap.get(String.valueOf(shop.getId())).getValue());
         }
 
-        // 7.返回
-        return Result.ok(shops);
+        // 7.返回：拉满 end 条说明后面可能还有，否则到底了
+        boolean hasMore = list.size() == end;
+
+        return Result.ok(new PageResult<>(shops, hasMore));
     }
 
 
