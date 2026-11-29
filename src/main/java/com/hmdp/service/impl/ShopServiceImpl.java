@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
+import org.springframework.data.geo.Point;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -257,9 +258,13 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
      */
     @Override
     public Result saveShop(Shop shop) {
-        // 写入数据库
+        // 1.写入数据库
         save(shop);
-        // 返回店铺id
+
+        // 2.同步 GEO 索引：附近店铺只查 Redis GEO 不查库，不写这里新店就永远查不到
+        addShopGeo(shop);
+
+        // 3.返回店铺id
         return Result.ok(shop.getId());
     }
 
@@ -278,13 +283,54 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
          先改数据库再删缓存，尽可能避免并发问题（因为进程1从查库（此时缓存恰好失效）到写缓存是微秒级，有进程2更新数据库并删缓存的可能性小）
          若先删缓存再更新数据库，数据库写操作比缓存写操作慢，进程1删缓存后，容易出现进程2查库再写缓存的情况
          */
-        // 1.更新数据库（单条 SQL 自动提交，返回时已落库）
+        // 1.更新前先取旧数据：GEO 要知道改动前的类型，才能把成员从旧类型的 key 里摘掉
+        Shop before = getById(id);
+
+        // 2.更新数据库（单条 SQL 自动提交，返回时已落库）
         updateById(shop);
 
-        // 2.删缓存（此时数据库已提交，回源的读线程只会读到新值）
+        // 3.删缓存（此时数据库已提交，回源的读线程只会读到新值）
         stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + id);
 
+        // 4.同步 GEO 索引
+        syncShopGeo(id, before);
+
         return Result.ok();
+    }
+
+    /**
+     * 把店铺坐标写入对应类型的 GEO 集合
+     */
+    private void addShopGeo(Shop shop) {
+        if (shop.getTypeId() == null || shop.getX() == null || shop.getY() == null) {
+            return;
+        }
+
+        stringRedisTemplate.opsForGeo().add(
+                RedisConstants.SHOP_GEO_KEY + shop.getTypeId(),
+                new Point(shop.getX(), shop.getY()),
+                String.valueOf(shop.getId()));
+    }
+
+    /**
+     * 更新店铺后同步 GEO，以库里更新后的数据为准（updateById 会忽略 null 字段，拿库里的值最稳）。
+     * 类型变了必须先从旧类型的 key 里删掉成员，否则它会继续出现在旧分类的附近列表里。
+     */
+    private void syncShopGeo(Long id, Shop before) {
+        Shop after = getById(id);
+        if (after == null) {
+            return;
+        }
+
+        // 1.类型变了：从旧 key 摘掉
+        if (before != null && before.getTypeId() != null
+                && !Objects.equals(before.getTypeId(), after.getTypeId())) {
+            stringRedisTemplate.opsForGeo().remove(
+                    RedisConstants.SHOP_GEO_KEY + before.getTypeId(), String.valueOf(id));
+        }
+
+        // 2.按最新类型和坐标写入；GEOADD 是覆盖写，坐标没变时重复写也无害
+        addShopGeo(after);
     }
 
 
@@ -293,30 +339,37 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
      */
     @Override
     public Result queryShopByType(Integer typeId, Integer current, Double x, Double y) {
-        // 1.判断是否需要根据坐标查询
+        // 1.页码来自前端，可能是 0 或负数；下面 skip(负数) 会抛 IllegalArgumentException，
+        // 统一兜底到第 1 页（current 理论上也不会是 null，防御一下）
+        int pageNo = (current == null || current < 1) ? 1 : current;
+
+        // 2.判断是否需要根据坐标查询
         if (x == null || y == null) {
             Page<Shop> page = query().eq("type_id", typeId)
-                    .page(new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE));
+                    .page(new Page<>(pageNo, SystemConstants.DEFAULT_PAGE_SIZE));
 
             return Result.ok(page.getRecords());
         }
 
-        // 2.计算分页参数
-        int from = (current - 1) * SystemConstants.DEFAULT_PAGE_SIZE;
-        int end = current * SystemConstants.DEFAULT_PAGE_SIZE;
+        // 3.计算分页参数
+        int from = (pageNo - 1) * SystemConstants.DEFAULT_PAGE_SIZE;
+        int end = pageNo * SystemConstants.DEFAULT_PAGE_SIZE;
 
-        // 3.查询redis，按照距离排序、分页
+        // 4.查询redis，按照距离排序、分页
         String key = RedisConstants.SHOP_GEO_KEY + typeId;
 
+        // 必须显式 sortAscending：GEOSEARCH 不指定 ASC 时返回顺序无保证，
+        // 而下面的 limit(end) + skip(from) 分页完全依赖“结果已按距离升序”
         GeoResults<RedisGeoCommands.GeoLocation<String>> results = stringRedisTemplate.opsForGeo()
                 .search(
                         key,
                         GeoReference.fromCoordinate(x, y),
                         new Distance(5000),
-                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs().includeDistance().limit(end)
+                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
+                                .includeDistance().sortAscending().limit(end)
                 );
 
-        // 4.解析id
+        // 5.解析id
         if (results == null) {
             return Result.ok(Collections.emptyList());
         }
@@ -342,7 +395,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                     distanceMap.put(shopIdStr, distance);
                 });
 
-        // 5.根据id查询商铺
+        // 6.根据id查询商铺
         String idStr = StrUtil.join(",", ids);
 
         List<Shop> shops = query()
@@ -353,7 +406,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             shop.setDistance(distanceMap.get(String.valueOf(shop.getId())).getValue());
         }
 
-        // 6.返回
+        // 7.返回
         return Result.ok(shops);
     }
 

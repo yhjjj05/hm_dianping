@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
 
 @Component
 @RequiredArgsConstructor
@@ -29,8 +30,8 @@ public class RedisIdWorker {
         String date = now.format(DATE_FORMATTER);
 
         // 2.2.自增长（忽略警告，此处不可能NPE，因为INCR会在key不存在时自动初始化）
-        long count = stringRedisTemplate.opsForValue().increment(
-                RedisConstants.ID_WORKER_KEY_PREFIX + keyPrefix + ":" + date);
+        long count = Objects.requireNonNull(stringRedisTemplate.opsForValue().increment(
+                RedisConstants.ID_WORKER_KEY_PREFIX + keyPrefix + ":" + date));
 
         // 3.拼接并返回
         return timeStamp << COUNT_BITS | count;

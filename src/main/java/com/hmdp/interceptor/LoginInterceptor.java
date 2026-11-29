@@ -1,4 +1,4 @@
-package com.hmdp.utils;
+package com.hmdp.interceptor;
 
 import com.hmdp.common.UserHolder;
 import org.springframework.web.servlet.HandlerInterceptor;
