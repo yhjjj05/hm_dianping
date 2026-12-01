@@ -3,6 +3,7 @@ package com.hmdp.service.impl;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.baomidou.mybatisplus.extension.conditions.query.QueryChainWrapper;
 import com.hmdp.common.Result;
 import com.hmdp.pojo.result.PageResult;
 import com.hmdp.pojo.entity.Shop;
@@ -55,6 +56,26 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     // - 穿透（查不存在的数据）→ 库里没有时写 "" 空值哨兵，短 TTL（2 分钟），后续请求直接返回 null
     // - 击穿（热点 key 过期瞬间并发回源）→ 逻辑过期 + 互斥锁，只有抢到锁的线程异步重建，其余线程返回旧数据
     // - 雪崩（大量 key 同时过期造成回源峰值）→ 物理 TTL = 基础 30 分钟 + 0~5 分钟随机抖动，打散过期时间
+
+
+    // 根据类型查询店铺：
+    // 1. 参数处理
+    // 1.1 current 为空或小于 1 → 按第 1 页
+    // 1.2 order 只认 asc/desc，其它值报参数错误
+    // 2. 按 sortBy 分流：为空走距离排序（GEO），非空走数据库排序（热度 comments / 评分 score）
+    // 3. 热度/评分排序（sortBy 非空）
+    // 3.1 白名单校验，防止任意字段拼进 order by
+    // 3.2 数据库分页按字段排序：默认降序（高优先），显式 asc 才升序；同值按 id 兜底
+    // 3.3 传了坐标 → Java 里用 Haversine 补算 distance，前端照常显示
+    // 4. 距离排序（sortBy 为空）
+    // 4.1 坐标校验：
+    //     - x、y 都不传 → 按 type_id 普通分页查库
+    //     - 只传一个 → 参数错误
+    // 4.2 坐标齐全 → 以 (x,y) 为圆心、5km 为半径 GEOSEARCH，取距离近/远的前 end 条
+    // 4.3 截出当前页 id → 按 id 查库 → 按 id 重排恢复 GEO 的距离顺序 → 挂 distance
+    // 4.4 GEO 里有、库里已没有的 id → ZREM 自愈，避免下次查询少条
+    // 4.5 GEO 查询异常 → 降级为按 type_id 普通分页查库；有坐标时同样补算距离
+    // 5. 所有分支统一返回 PageResult(list, hasMore)
 
 
     private final StringRedisTemplate stringRedisTemplate;
@@ -343,14 +364,33 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
      * 根据商铺类型分页查询商铺信息
      */
     @Override
-    public Result queryShopByType(Integer typeId, Integer current, Double x, Double y) {
+    public Result queryShopByType(Integer typeId, Integer current, Double x, Double y,
+                                  String sortBy, String order) {
         // 1.页码来自前端，可能是 0 或负数；下面 skip(负数) 会抛 IllegalArgumentException，
         // 统一兜底到第 1 页（current 理论上也不会是 null，防御一下）
         int pageNo = (current == null || current < 1) ? 1 : current;
 
-        // 2.判断是否需要根据坐标查询：两个坐标都不传才走普通分页
+        // 2.排序方向只接受 asc/desc，不传用默认；其它值直接报错，不静默忽略
+        if (StrUtil.isNotBlank(order)
+                && !"asc".equalsIgnoreCase(order) && !"desc".equalsIgnoreCase(order)) {
+            return Result.fail("不支持的排序方向：" + order);
+        }
+
+        // 3.非距离排序：GEO 只能按距离排，所以按热度/评分走数据库分页
+        if (StrUtil.isNotBlank(sortBy)) {
+            // 白名单：只允许前端约定的两个字段，避免任意字段拼进 order by
+            if (!"comments".equals(sortBy) && !"score".equals(sortBy)) {
+                return Result.fail("不支持的排序方式：" + sortBy);
+            }
+
+            // 热度/评分默认高优先，只有显式传 asc 才是低优先
+            boolean ascending = "asc".equalsIgnoreCase(order);
+            return queryShopByTypeFromDb(typeId, pageNo, sortBy, ascending, x, y);
+        }
+
+        // 4.判断是否需要根据坐标查询：两个坐标都不传才走普通分页
         if (x == null && y == null) {
-            return queryShopByTypeFromDb(typeId, pageNo);
+            return queryShopByTypeFromDb(typeId, pageNo, null, true, null, null);
         }
 
         // 只传一个坐标说明前端位置信息不完整，报错而不是静默退化成按 type_id 查库
@@ -358,7 +398,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             return Result.fail("坐标参数不完整，需同时传入 x 和 y");
         }
 
-        // 3.计算分页参数
+        // 5.计算分页参数
         // 注意：GEOSEARCH 只支持 COUNT，没有 offset，
         // 所以取第 n 页只能让 Redis 先返回最近的 end 条，再丢掉前 from 条；
         // 拉取量随页码线性增长（第 n 页多拉 (n-1)*页大小 条）
@@ -369,11 +409,20 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         // 从第 1 条算起总共要拿到第几条
         int end = pageNo * SystemConstants.DEFAULT_PAGE_SIZE;
 
-        // 4.查询redis，按照距离排序、分页
+        // 6.查询redis，按照距离排序、分页
         String key = RedisConstants.SHOP_GEO_KEY + typeId;
 
-        // 必须显式 sortAscending：GEOSEARCH 不指定 ASC 时返回顺序无保证，
-        // 而下面的 limit(end) + skip(from) 分页完全依赖“结果已按距离升序”
+        // 必须显式指定排序方向：GEOSEARCH 不指定 ASC/DESC 时返回顺序无保证，
+        // 而下面的 limit(end) + skip(from) 分页完全依赖“结果已按距离排好”
+        // 距离默认近优先，只有显式传 desc 才是远优先
+        RedisGeoCommands.GeoSearchCommandArgs args = RedisGeoCommands.GeoSearchCommandArgs
+                .newGeoSearchArgs().includeDistance().limit(end);
+        if ("desc".equalsIgnoreCase(order)) {
+            args.sortDescending();
+        } else {
+            args.sortAscending();
+        }
+
         GeoResults<RedisGeoCommands.GeoLocation<String>> results;
         try {
             results = stringRedisTemplate.opsForGeo()
@@ -381,16 +430,15 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                             key,
                             GeoReference.fromCoordinate(x, y),
                             new Distance(SHOP_SEARCH_RADIUS_METERS),
-                            RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
-                                    .includeDistance().sortAscending().limit(end)
+                            args
                     );
         } catch (Exception e) {
             // Redis 不可用时降级为按 type_id 查库，避免整个页面 500
             log.error("GEO 查询失败，降级按 type_id 查库，typeId={}, pageNo={}", typeId, pageNo, e);
-            return queryShopByTypeFromDb(typeId, pageNo);
+            return queryShopByTypeFromDb(typeId, pageNo, null, true, x, y);
         }
 
-        // 5.解析id：普通调用下 search 不会返回 null（只有 pipeline/事务模式下会），空结果是 content 为空的 GeoResults；
+        // 7.解析id：普通调用下 search 不会返回 null（只有 pipeline/事务模式下会），空结果是 content 为空的 GeoResults；
         // requireNonNull 只是向 IDE 表明这一点，这里不会真的抛
         List<GeoResult<RedisGeoCommands.GeoLocation<String>>> list =
                 Objects.requireNonNull(results).getContent();
@@ -424,12 +472,12 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                     distanceMap.put(shopIdStr, distance);
                 });
 
-        // 6.根据id查询商铺；IN 不保证顺序，查完按 ids 重排以保持 GEO 的距离顺序
+        // 8.根据id查询商铺；IN 不保证顺序，查完按 ids 重排以保持 GEO 的距离顺序
         Map<Long, Shop> shopMap = listByIds(ids)
                 .stream()
                 .collect(Collectors.toMap(Shop::getId, shop -> shop));
 
-        // 6.1 自愈：GEO 里有、库里已查不到的 id，从 GEO 中摘掉，下次查询不再少条
+        // 8.1 自愈：GEO 里有、库里已查不到的 id，从 GEO 中摘掉，下次查询不再少条
         List<String> missing = ids.stream()
                 .filter(id -> !shopMap.containsKey(id))
                 .map(String::valueOf)
@@ -450,7 +498,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             shop.setDistance(distanceMap.get(String.valueOf(shop.getId())).getValue());
         }
 
-        // 7.返回：拉满 end 条说明后面可能还有，否则到底了
+        // 9.返回：拉满 end 条说明后面可能还有，否则到底了
         boolean hasMore = list.size() == end;
 
         return Result.ok(new PageResult<>(shops, hasMore));
@@ -458,13 +506,59 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     /**
      * 不使用坐标的普通分页查询。
-     * 既是「没传坐标」时的正常路径，也是 GEO 查询异常时的降级路径。
+     * 既是「没传坐标」时的正常路径，也是 GEO 查询异常时的降级路径；
+     * sortBy 为空时不排序，非空时按指定字段升/降序（调用方已做白名单校验）。
+     * x、y 都传时顺带补上距离，让热度/评分排序和降级路径也能在前端显示距离。
      */
-    private Result queryShopByTypeFromDb(Integer typeId, int pageNo) {
-        Page<Shop> page = query().eq("type_id", typeId)
-                .page(new Page<>(pageNo, SystemConstants.DEFAULT_PAGE_SIZE));
+    private Result queryShopByTypeFromDb(Integer typeId, int pageNo, String sortBy, boolean ascending,
+                                         Double x, Double y) {
+        QueryChainWrapper<Shop> wrapper = query().eq("type_id", typeId);
 
-        return Result.ok(new PageResult<>(page.getRecords(), page.getCurrent() < page.getPages()));
+        if (sortBy != null) {
+            if (ascending) {
+                wrapper.orderByAsc(sortBy);
+            } else {
+                wrapper.orderByDesc(sortBy);
+            }
+
+            // 同值时按 id 兜底，保证翻页顺序稳定，不会跨页重复/漏条
+            wrapper.orderByAsc("id");
+        }
+
+        Page<Shop> page = wrapper.page(new Page<>(pageNo, SystemConstants.DEFAULT_PAGE_SIZE));
+
+        List<Shop> shops = page.getRecords();
+        if (x != null && y != null) {
+            fillDistance(shops, x, y);
+        }
+
+        return Result.ok(new PageResult<>(shops, page.getCurrent() < page.getPages()));
+    }
+
+    /**
+     * 按用户坐标给店铺补算直线距离（单位米），坐标缺失的店铺跳过。
+     */
+    private void fillDistance(List<Shop> shops, double x, double y) {
+        for (Shop shop : shops) {
+            if (shop.getX() == null || shop.getY() == null) {
+                continue;
+            }
+
+            shop.setDistance(distanceMeters(x, y, shop.getX(), shop.getY()));
+        }
+    }
+
+    /**
+     * Haversine 公式：两个经纬度之间的球面距离，单位米。
+     */
+    private static double distanceMeters(double lng1, double lat1, double lng2, double lat2) {
+        double earthRadius = 6371000;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLng = Math.toRadians(lng2 - lng1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return 2 * earthRadius * Math.asin(Math.sqrt(a));
     }
 
 

@@ -36,14 +36,38 @@
         </el-dropdown-menu>
       </el-dropdown>
     </div>
-    <div class="sort-item" @click="sortAndQuery('')">
-      距离 <i class="el-icon-arrow-down el-icon--right"></i>
+    <div class="sort-item">
+      <el-dropdown trigger="click" @command="sortAndQuery('', $event)">
+        <span class="el-dropdown-link">
+          距离<i class="el-icon-arrow-down el-icon--right"></i>
+        </span>
+        <el-dropdown-menu slot="dropdown">
+          <el-dropdown-item command="asc">近距离优先</el-dropdown-item>
+          <el-dropdown-item command="desc">远距离优先</el-dropdown-item>
+        </el-dropdown-menu>
+      </el-dropdown>
     </div>
-    <div class="sort-item" @click="sortAndQuery('comments')">
-      人气 <i class="el-icon-arrow-down el-icon--right"></i>
+    <div class="sort-item">
+      <el-dropdown trigger="click" @command="sortAndQuery('comments', $event)">
+        <span class="el-dropdown-link">
+          热度<i class="el-icon-arrow-down el-icon--right"></i>
+        </span>
+        <el-dropdown-menu slot="dropdown">
+          <el-dropdown-item command="desc">热度高优先</el-dropdown-item>
+          <el-dropdown-item command="asc">热度低优先</el-dropdown-item>
+        </el-dropdown-menu>
+      </el-dropdown>
     </div>
-    <div class="sort-item" @click="sortAndQuery('score')">
-      评分 <i class="el-icon-arrow-down el-icon--right"></i>
+    <div class="sort-item">
+      <el-dropdown trigger="click" @command="sortAndQuery('score', $event)">
+        <span class="el-dropdown-link">
+          评分<i class="el-icon-arrow-down el-icon--right"></i>
+        </span>
+        <el-dropdown-menu slot="dropdown">
+          <el-dropdown-item command="desc">评分高优先</el-dropdown-item>
+          <el-dropdown-item command="asc">评分低优先</el-dropdown-item>
+        </el-dropdown-menu>
+      </el-dropdown>
     </div>
   </div>
   <div class="shop-list" @scroll="onScroll">
@@ -87,11 +111,13 @@
       types: [], // 类型列表
       shops: [], // 商店列表
       hasMore: true, // 后端说还有没有下一页
+      requestId: 0, // 每次查询递增，用来丢弃过期响应
       typeName: "",
       params:{
         typeId: 0,
         current: 1,
         sortBy: "",
+        order: "asc", // 距离默认近距离优先；热度/评分默认高优先由后端处理
         x: 120.149993, // 经度
         y: 30.334229 // 纬度
       }
@@ -117,10 +143,15 @@
           })
       },
       queryShops() {
+        // 每次请求发一个序号；响应回来时若已有更新的请求发出，说明它是过期响应，直接丢弃。
+        // 否则切换排序/连点/首屏请求还没回来就切排序时，旧结果会被 concat 进来，出现重复 key。
+        const requestId = ++this.requestId;
+        // 参数快照，避免异步期间 this.params 被 onScroll 改动
         axios.get("/shop/of/type", {
-            params: this.params
+            params: {...this.params}
           })
           .then(({data}) => {
+            if (requestId !== this.requestId) return;
             if (!data || !data.list) {
               this.hasMore = false
               return
@@ -137,8 +168,13 @@
       handleCommand(t) {
         location.href = "/shop-list.html?type="+t.id+"&name="+t.name;
       },
-      sortAndQuery(sortBy) {
+      sortAndQuery(sortBy, order) {
         this.params.sortBy = sortBy;
+        this.params.order = order;
+        this.params.current = 1;
+        this.shops = [];
+        this.hasMore = true;
+        this.isReachBottom = false;
         this.queryShops();
       },
       goBack() {
