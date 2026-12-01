@@ -66,6 +66,10 @@ public interface IUserService extends IService<User> {
      * 忘记密码：凭短信验证码重置密码
      */
     Result resetPassword(PasswordResetDTO dto);
+
+    Result sign();
+
+    Result signCount();
 }
 
 

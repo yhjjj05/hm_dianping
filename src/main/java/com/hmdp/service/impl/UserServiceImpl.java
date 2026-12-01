@@ -27,6 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -37,8 +38,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -607,6 +610,88 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         stringRedisTemplate.delete(RedisConstants.LOGIN_PASSWORD_FAIL_KEY + phone);
 
         return Result.ok();
+    }
+
+
+    /**
+     * 用户签到
+     */
+    @Override
+    public Result sign() {
+        // 1.获取当前用户
+        Long userId = UserHolder.getUser().getId();
+
+        // 2.获取年月
+        LocalDateTime now = LocalDateTime.now();
+
+        String keySuffix = now.format(DateTimeFormatter.ofPattern(":yyyy/MM"));
+
+        // 3.拼接key
+        String key = RedisConstants.USER_SIGN_KEY + userId + keySuffix;
+
+        // 4.获取当日具体天数
+        int dayOfMonth = now.getDayOfMonth();
+
+        // 5.写入redis
+        stringRedisTemplate.opsForValue().setBit(key, dayOfMonth - 1, true);
+
+        return Result.ok();
+    }
+
+
+    /**
+     * 统计用户截止当前时间在本月的连续签到天数
+     */
+    @Override
+    public Result signCount() {
+        // 1.获取当前用户
+        Long userId = UserHolder.getUser().getId();
+
+        // 2.获取年月
+        LocalDateTime now = LocalDateTime.now();
+
+        String keySuffix = now.format(DateTimeFormatter.ofPattern(":yyyy/MM"));
+
+        // 3.拼接key
+        String key = RedisConstants.USER_SIGN_KEY + userId + keySuffix;
+
+        // 4.获取当日具体天数
+        int dayOfMonth = now.getDayOfMonth();
+
+        // 5.获取本月截止当日为止的所有签到记录
+        List<Long> result = stringRedisTemplate.opsForValue().bitField(
+                key,
+                BitFieldSubCommands.create()
+                        .get(BitFieldSubCommands.BitFieldType.unsigned(dayOfMonth)).valueAt(0)
+        );
+
+        if (result == null || result.isEmpty()) {
+            return Result.ok(0);
+        }
+
+        Long num = result.get(0);
+
+        if (num == null || num == 0) {
+            return Result.ok(0);
+        }
+
+        // 6.循环遍历
+        int cnt = 0;
+
+        while (true) {
+            // 让这个数字和1做与运算，得到数字的最后一个bit位，判断是否为0
+            if ((num & 1) == 0) {
+                // 是，未签到，结束
+                break;
+            } else {
+                // 否，已签到，计数器 + 1
+                cnt++;
+            }
+            // 把数字右移一位，继续判断下一个bit位
+            num >>>= 1;
+        }
+
+        return Result.ok(cnt);
     }
 }
 

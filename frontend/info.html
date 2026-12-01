@@ -40,6 +40,27 @@
           font-size: 13px;
       }
 
+      /* 编辑资料 + 签到按钮同一行 */
+      .action-row {
+          display: flex;
+          align-items: center;
+      }
+      .action-row .edit-btn {
+          flex: 1;
+          width: auto;
+      }
+      .sign-btn {
+          margin-left: 5px;
+          padding: 0 8px;
+          line-height: 20px;
+          border-radius: 12px;
+          white-space: nowrap;
+          color: #fff;
+          background-color: #ff6633;
+          cursor: pointer;
+          box-shadow: 0 1px 2px 1px rgba(0, 0, 0, 0.04);
+      }
+
       /* 关注 tab：上面是关注的人，下面是关注的人的笔记流 */
       .follow-pane {
           display: flex;
@@ -74,8 +95,11 @@
     <div class="basic-info">
       <div class="name">{{user.nickName}}</div>
       <span>{{info.city || '杭州'}}</span>
-      <div class="edit-btn" @click="toEdit">
-        编辑资料
+      <div class="action-row">
+        <div class="edit-btn" @click="toEdit">编辑资料</div>
+        <div class="sign-btn" @click="signIn">
+          {{signCount > 0 ? '已签' + signCount + '天' : '签到'}}
+        </div>
       </div>
     </div>
     <div class="logout-btn" @click="logout">
@@ -162,6 +186,7 @@
     el: "#app",
     data: {
       user: "",
+      signCount: 0, // 本月连续签到天数
       activeName: "1",
       info: {},
       followers: 0, // 粉丝数
@@ -236,6 +261,8 @@
             this.queryBlogs();
             // 查询粉丝数和关注数
             this.queryFollowCounts();
+            // 查询本月连续签到天数
+            this.querySignCount();
           })
           .catch(err => {
             location.href = "login.html"
@@ -269,6 +296,24 @@
       },
       toEdit() {
         location.href = 'info-edit.html'
+      },
+      querySignCount() {
+        axios.post("/user/sign/count")
+          .then(({data}) => this.signCount = data || 0)
+          .catch(e => console.log(e))
+      },
+      signIn() {
+        // signCount 包含今天，>0 说明今天已经签过
+        if (this.signCount > 0) {
+          this.$message.info("今天已经签到过啦");
+          return;
+        }
+        axios.post("/user/sign")
+          .then(() => {
+            this.querySignCount();
+            this.$message.success("签到成功");
+          })
+          .catch(err => this.$message.error(err))
       },
       logout() {
         axios.post("/user/logout")

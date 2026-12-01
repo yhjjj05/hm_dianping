@@ -33,8 +33,6 @@ public class UserController {
 
     /**
      * 登录功能
-     *
-     * @param loginForm 登录参数，包含手机号、验证码；或者手机号、密码
      */
     @PostMapping("/login")
     public Result login(@RequestBody LoginFormDTO loginForm) {
@@ -104,6 +102,24 @@ public class UserController {
     @PostMapping("/password/reset")
     public Result resetPassword(@RequestBody PasswordResetDTO dto) {
         return userService.resetPassword(dto);
+    }
+
+
+    /**
+     * 用户签到
+     */
+    @PostMapping("/sign")
+    public Result sign(){
+        return userService.sign();
+    }
+
+
+    /**
+     * 统计用户截止当前时间在本月的连续签到天数
+     */
+    @PostMapping("/sign/count")
+    public Result signCount(){
+        return userService.signCount();
     }
 }
 
