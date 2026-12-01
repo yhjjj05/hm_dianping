@@ -525,20 +525,30 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         }
 
         // 2.解析出用户id
-        List<Long> ids = top5
+        List<Long> userIds = top5
                 .stream()
                 .map(Long::valueOf)
                 .collect(Collectors.toList());
 
-        // 3.根据id查询用户
-        String idStr = StrUtil.join(",", ids);
-
-        // MySQL的FIELD(id, 3,7,9) 返回id在参数列表中的位置（3→1、7→2、9→3），按它排序就能保持Redis ZSet返回的顺序
-        // 如果不用它，IN查询默认按主键升序返回
-        List<UserDTO> userDTOS = userService.query()
-                .in("id", ids).last("order by field(id," + idStr + ")")
-                .list()
+        // 3.根据id查询用户；IN 不保证顺序，查完按 userIds 重排以保持 Redis ZSet 的顺序
+        Map<Long, User> userMap = userService.listByIds(userIds)
                 .stream()
+                .collect(Collectors.toMap(User::getId, user -> user));
+
+        // 3.1 自愈：redis 里有、库里已查不到的 id，从 redis 中摘掉，下次查询不再少条
+        List<String> missing = userIds.stream()
+                .filter(userId -> !userMap.containsKey(userId))
+                .map(String::valueOf)
+                .collect(Collectors.toList());
+
+        if (!missing.isEmpty()) {
+            stringRedisTemplate.opsForZSet().remove(RedisConstants.BLOG_LIKED_KEY + id,
+                    (Object[]) missing.toArray(new String[0]));
+        }
+
+        List<UserDTO> userDTOS = userIds.stream()
+                .map(userMap::get)
+                .filter(Objects::nonNull)
                 .map(user -> BeanUtil.copyProperties(user, UserDTO.class))
                 .collect(Collectors.toList());
 
@@ -605,12 +615,26 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
             }
         }
 
-        // 4.根据id查询blog
-        String idStr = StrUtil.join(",", blogIds);
+        // 4.根据id查询blog；IN 不保证顺序，查完按 blogIds 重排以保持 ZSet 的顺序
+        Map<Long, Blog> blogMap = listByIds(blogIds)
+                .stream()
+                .collect(Collectors.toMap(Blog::getId, blog -> blog));
 
-        List<Blog> blogs = query()
-                .in("id", blogIds).last("order by field(id," + idStr + ")")
-                .list();
+        // 4.1 自愈：feed 里有、库里已查不到的笔记 id，从收件箱摘掉，下次查询不再少条
+        List<String> missing = blogIds.stream()
+                .filter(blogId -> !blogMap.containsKey(blogId))
+                .map(String::valueOf)
+                .collect(Collectors.toList());
+
+        if (!missing.isEmpty()) {
+            stringRedisTemplate.opsForZSet().remove(RedisConstants.FEED_KEY + userId,
+                    (Object[]) missing.toArray(new String[0]));
+        }
+
+        List<Blog> blogs = blogIds.stream()
+                .map(blogMap::get)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
 
         // 5.批量填充作者信息和当前用户的点赞状态
         fillBlogUserBatch(blogs);

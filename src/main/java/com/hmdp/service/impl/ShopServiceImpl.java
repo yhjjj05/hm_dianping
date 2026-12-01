@@ -30,6 +30,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -347,12 +348,14 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         // 统一兜底到第 1 页（current 理论上也不会是 null，防御一下）
         int pageNo = (current == null || current < 1) ? 1 : current;
 
-        // 2.判断是否需要根据坐标查询
-        if (x == null || y == null) {
-            Page<Shop> page = query().eq("type_id", typeId)
-                    .page(new Page<>(pageNo, SystemConstants.DEFAULT_PAGE_SIZE));
+        // 2.判断是否需要根据坐标查询：两个坐标都不传才走普通分页
+        if (x == null && y == null) {
+            return queryShopByTypeFromDb(typeId, pageNo);
+        }
 
-            return Result.ok(new PageResult<>(page.getRecords(), page.getCurrent() < page.getPages()));
+        // 只传一个坐标说明前端位置信息不完整，报错而不是静默退化成按 type_id 查库
+        if (x == null || y == null) {
+            return Result.fail("坐标参数不完整，需同时传入 x 和 y");
         }
 
         // 3.计算分页参数
@@ -371,20 +374,26 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         // 必须显式 sortAscending：GEOSEARCH 不指定 ASC 时返回顺序无保证，
         // 而下面的 limit(end) + skip(from) 分页完全依赖“结果已按距离升序”
-        GeoResults<RedisGeoCommands.GeoLocation<String>> results = stringRedisTemplate.opsForGeo()
-                .search(
-                        key,
-                        GeoReference.fromCoordinate(x, y),
-                        new Distance(SHOP_SEARCH_RADIUS_METERS),
-                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
-                                .includeDistance().sortAscending().limit(end)
-                );
-
-        // 5.解析id
-        if (results == null) {
-            return Result.ok(new PageResult<>(Collections.emptyList(), false));
+        GeoResults<RedisGeoCommands.GeoLocation<String>> results;
+        try {
+            results = stringRedisTemplate.opsForGeo()
+                    .search(
+                            key,
+                            GeoReference.fromCoordinate(x, y),
+                            new Distance(SHOP_SEARCH_RADIUS_METERS),
+                            RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs()
+                                    .includeDistance().sortAscending().limit(end)
+                    );
+        } catch (Exception e) {
+            // Redis 不可用时降级为按 type_id 查库，避免整个页面 500
+            log.error("GEO 查询失败，降级按 type_id 查库，typeId={}, pageNo={}", typeId, pageNo, e);
+            return queryShopByTypeFromDb(typeId, pageNo);
         }
-        List<GeoResult<RedisGeoCommands.GeoLocation<String>>> list = results.getContent();
+
+        // 5.解析id：普通调用下 search 不会返回 null（只有 pipeline/事务模式下会），空结果是 content 为空的 GeoResults；
+        // requireNonNull 只是向 IDE 表明这一点，这里不会真的抛
+        List<GeoResult<RedisGeoCommands.GeoLocation<String>>> list =
+                Objects.requireNonNull(results).getContent();
 
         if (list.size() <= from) {
             return Result.ok(new PageResult<>(Collections.emptyList(), false));
@@ -399,20 +408,43 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                 .forEach(result -> {
                     // 获取商铺id（getName()就是拿value）
                     String shopIdStr = result.getContent().getName();
-                    ids.add(Long.valueOf(shopIdStr));
+
+                    // 脏数据：成员不是数字时跳过这条，避免整个请求 500
+                    long shopId;
+                    try {
+                        shopId = Long.parseLong(shopIdStr);
+                    } catch (NumberFormatException e) {
+                        log.warn("GEO 成员不是数字，已跳过，key={}, member={}", key, shopIdStr);
+                        return;
+                    }
+                    ids.add(shopId);
 
                     // 获取距离
                     Distance distance = result.getDistance();
                     distanceMap.put(shopIdStr, distance);
                 });
 
-        // 6.根据id查询商铺
-        String idStr = StrUtil.join(",", ids);
+        // 6.根据id查询商铺；IN 不保证顺序，查完按 ids 重排以保持 GEO 的距离顺序
+        Map<Long, Shop> shopMap = listByIds(ids)
+                .stream()
+                .collect(Collectors.toMap(Shop::getId, shop -> shop));
 
-        List<Shop> shops = query()
-                .in("id", ids)
-                .last("order by field(id," + idStr + ")")
-                .list();
+        // 6.1 自愈：GEO 里有、库里已查不到的 id，从 GEO 中摘掉，下次查询不再少条
+        List<String> missing = ids.stream()
+                .filter(id -> !shopMap.containsKey(id))
+                .map(String::valueOf)
+                .collect(Collectors.toList());
+
+        // remove 是 varargs（底层 ZREM），只收 String[]；toArray 不带参数返回 Object[]
+        // 用 new String[0] 指定数组类型
+        if (!missing.isEmpty()) {
+            stringRedisTemplate.opsForGeo().remove(key, missing.toArray(new String[0]));
+        }
+
+        List<Shop> shops = ids.stream()
+                .map(shopMap::get)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
 
         for (Shop shop : shops) {
             shop.setDistance(distanceMap.get(String.valueOf(shop.getId())).getValue());
@@ -422,6 +454,17 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         boolean hasMore = list.size() == end;
 
         return Result.ok(new PageResult<>(shops, hasMore));
+    }
+
+    /**
+     * 不使用坐标的普通分页查询。
+     * 既是「没传坐标」时的正常路径，也是 GEO 查询异常时的降级路径。
+     */
+    private Result queryShopByTypeFromDb(Integer typeId, int pageNo) {
+        Page<Shop> page = query().eq("type_id", typeId)
+                .page(new Page<>(pageNo, SystemConstants.DEFAULT_PAGE_SIZE));
+
+        return Result.ok(new PageResult<>(page.getRecords(), page.getCurrent() < page.getPages()));
     }
 
 
