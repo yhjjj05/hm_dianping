@@ -98,7 +98,7 @@
       <div class="action-row">
         <div class="edit-btn" @click="toEdit">编辑资料</div>
         <div class="sign-btn" @click="signIn">
-          {{signCount > 0 ? '已签' + signCount + '天' : '签到'}}
+          {{signCount > 0 ? '本月已连续签到' + signCount + '天' : '签到'}}
         </div>
       </div>
     </div>
@@ -303,7 +303,7 @@
           .catch(e => console.log(e))
       },
       signIn() {
-        // signCount 包含今天，>0 说明今天已经签过
+        // signCount 是本月连续签到天数且包含今天，>0 说明今天已经签过
         if (this.signCount > 0) {
           this.$message.info("今天已经签到过啦");
           return;

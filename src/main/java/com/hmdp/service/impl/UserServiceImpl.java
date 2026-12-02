@@ -15,7 +15,9 @@ import com.hmdp.pojo.dto.UserDTO;
 import com.hmdp.pojo.dto.UserProfileUpdateDTO;
 import com.hmdp.pojo.entity.User;
 import com.hmdp.pojo.entity.UserInfo;
+import com.hmdp.mapper.SignMapper;
 import com.hmdp.mapper.UserMapper;
+import com.hmdp.pojo.entity.Sign;
 import com.hmdp.service.IUserInfoService;
 import com.hmdp.service.IUserService;
 import com.hmdp.common.constant.RedisConstants;
@@ -38,8 +40,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +55,7 @@ import java.util.concurrent.TimeUnit;
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IUserService {
 
 
+    // TODO
     // 用户登录功能：
     // 1. 发送验证码：校验手机号 → 60 秒冷却（setIfAbsent）→ 每日上限 10 次（INCR，首次设到次日零点）
     //    → 生成 6 位码存 login:code:{phone}（2 分钟）→ 重置失败计数；开发环境日志输出明文
@@ -81,6 +86,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     private final StringRedisTemplate stringRedisTemplate;
 
     private final IUserInfoService userInfoService;
+
+    private final SignMapper signMapper;
 
     /**
      * 是否在日志中输出验证码明文，仅开发环境开启（见 application-dev.yaml）
@@ -632,15 +639,41 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         // 4.获取当日具体天数
         int dayOfMonth = now.getDayOfMonth();
 
-        // 5.写入redis
-        stringRedisTemplate.opsForValue().setBit(key, dayOfMonth - 1, true);
+        // 5.写入 redis；setBit 返回该位原来的值，false 说明本次是今天第一次签到
+        boolean alreadySigned = Boolean.TRUE.equals(
+                stringRedisTemplate.opsForValue().setBit(key, dayOfMonth - 1, true));
+
+        // 6.首次签到落库，作为 Redis 之外的持久化依据（重复签到不重复插入）
+        if (!alreadySigned) {
+            Sign sign = new Sign()
+                    .setUserId(userId)
+                    .setYear(now.getYear())
+                    .setMonth(now.getMonthValue())
+                    .setDate(now.toLocalDate())
+                    .setIsBackup(0);
+
+            try {
+                signMapper.insert(sign);
+            } catch (DuplicateKeyException e) {
+                // 唯一索引兜底：Redis 被清空后重签会走到这里，记录已存在，忽略即可
+                log.debug("签到记录已存在，userId={}, date={}", userId, now.toLocalDate());
+            }
+        }
+
+        // 7.设置过期时间：本月 key 保留到下月结束（月初统计连续天数还要读上月 key）
+        LocalDateTime expireTime = now.toLocalDate().withDayOfMonth(1).plusMonths(2).atStartOfDay();
+
+        // 给 key 设固定的绝对过期时间点（不是"多久后过期"）
+        // 补上 JVM 默认时区，变成 ZonedDateTime——这一步才把它锚定到地球上的一个真实时刻
+        stringRedisTemplate.expireAt(key, Date.from(expireTime.atZone(ZoneId.systemDefault()).toInstant()));
 
         return Result.ok();
     }
 
 
     /**
-     * 统计用户截止当前时间在本月的连续签到天数
+     * 统计用户「本月、截至今天」的连续签到天数。
+     * 今天未签到即视为连续中断，返回 0（不会返回"截至昨天"的天数）。
      */
     @Override
     public Result signCount() {
@@ -658,7 +691,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         // 4.获取当日具体天数
         int dayOfMonth = now.getDayOfMonth();
 
-        // 5.获取本月截止当日为止的所有签到记录
+        // 5.一次取出本月 1 号到今天的 bit：结果的最低位是今天，最高位是 1 号
         List<Long> result = stringRedisTemplate.opsForValue().bitField(
                 key,
                 BitFieldSubCommands.create()
@@ -675,7 +708,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
             return Result.ok(0);
         }
 
-        // 6.循环遍历
+        // 6.从最低位（今天）往前逐位判断连续签到，遇到第一个 0 即中断
         int cnt = 0;
 
         while (true) {
