@@ -37,14 +37,31 @@ public class UploadController {
         }
     }
 
-    @GetMapping("/blog/delete")
+    /**
+     * 删除探店笔记的图片
+     * 前端传的是 /imgs/blogs/... 形式的静态资源路径，删掉 /imgs 前缀后拼到上传目录下；
+     * 用规范路径校验必须落在上传目录的 /blogs/ 子目录内，防止 ../ 或绝对路径穿越删除其他文件
+     */
+    @DeleteMapping("/blog/delete")
     public Result deleteBlogImg(@RequestParam("name") String filename) {
-        File file = new File(imageUploadDir, filename);
-        if (file.isDirectory()) {
+        String relative = StrUtil.removePrefix(filename, "/imgs");
+        if (!relative.startsWith("/blogs/")) {
             return Result.fail("错误的文件名称");
         }
-        FileUtil.del(file);
-        return Result.ok();
+        try {
+            File root = new File(imageUploadDir).getCanonicalFile();
+            // 去掉开头的 /，拼成上传目录下的相对路径
+            File file = new File(root, relative.substring(1)).getCanonicalFile();
+            if (!file.toPath().startsWith(root.toPath()) || !file.isFile()) {
+                return Result.fail("错误的文件名称");
+            }
+            if (!FileUtil.del(file)) {
+                return Result.fail("删除失败");
+            }
+            return Result.ok();
+        } catch (IOException e) {
+            throw new RuntimeException("文件删除失败", e);
+        }
     }
 
     private String createNewFileName(String originalFilename) {

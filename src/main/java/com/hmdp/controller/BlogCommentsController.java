@@ -1,12 +1,51 @@
 package com.hmdp.controller;
 
-
+import com.hmdp.common.Result;
+import com.hmdp.pojo.dto.BlogCommentDTO;
+import com.hmdp.service.IBlogCommentsService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import javax.validation.Valid;
 
 @RestController
 @RequestMapping("/blog-comments")
+@RequiredArgsConstructor
 public class BlogCommentsController {
 
+    private final IBlogCommentsService blogCommentsService;
+
+
+    /**
+     * 发表评论，返回评论 id
+     */
+    @PostMapping
+    public Result saveComment(@Valid @RequestBody BlogCommentDTO dto) {
+        return blogCommentsService.saveComment(dto);
+    }
+
+
+    /**
+     * 分页查询某条笔记的评论
+     */
+    @GetMapping("/of/blog/{blogId}")
+    public Result queryCommentsByBlog(@PathVariable("blogId") Long blogId,
+                                      @RequestParam(value = "current", defaultValue = "1") Integer current) {
+        return blogCommentsService.queryCommentsByBlog(blogId, current);
+    }
+
+
+    /**
+     * 分页查询我发布的笔记收到的评论
+     */
+    @GetMapping("/received")
+    public Result queryReceivedComments(@RequestParam(value = "current", defaultValue = "1") Integer current) {
+        return blogCommentsService.queryReceivedComments(current);
+    }
 }

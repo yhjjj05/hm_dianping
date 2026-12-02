@@ -1,6 +1,7 @@
 package com.hmdp.pojo.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -58,6 +59,24 @@ public class BlogComments implements Serializable {
      * 状态，0：正常，1：被举报，2：禁止查看
      */
     private Boolean status;
+
+    /**
+     * 评论人昵称（非表字段，查询时批量填充）
+     */
+    @TableField(exist = false)
+    private String nickName;
+
+    /**
+     * 评论人头像（非表字段，查询时批量填充）
+     */
+    @TableField(exist = false)
+    private String icon;
+
+    /**
+     * 来源笔记标题（非表字段，仅"收到的评论"场景填充）
+     */
+    @TableField(exist = false)
+    private String blogTitle;
 
     /**
      * 创建时间

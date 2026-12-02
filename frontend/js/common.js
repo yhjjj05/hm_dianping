@@ -44,6 +44,16 @@ axios.defaults.paramsSerializer = function(params) {
 }
 const util = {
   commonURL,
+  formatDateTime(val) {
+    if (!val) return "";
+    // Spring Boot 可能把 LocalDateTime 序列化成 [年,月,日,时,分,秒] 数组
+    if (Array.isArray(val)) {
+      const pad = n => (n < 10 ? "0" + n : "" + n);
+      return val[0] + "-" + pad(val[1]) + "-" + pad(val[2]) + " " + pad(val[3]) + ":" + pad(val[4]);
+    }
+    // 也可能是 ISO 字符串，如 2026-12-02T15:30:00
+    return String(val).replace("T", " ").substring(0, 16);
+  },
   getUrlParam(name) {
     let reg = new RegExp("(^|&)" + name + "=([^&]*)(&|$)", "i");
     let r = window.location.search.substr(1).match(reg);

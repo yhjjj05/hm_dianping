@@ -25,7 +25,7 @@
         <i slot="prefix" class="el-input__icon el-icon-search"></i>
       </el-input>
     </div>
-    <div class="header-icon" @click="toPage(4)"><i class="el-icon-user"></i></div>
+    <div class="header-icon" @click="toInfo"><i class="el-icon-user"></i></div>
   </div>
   <div class="type-list">
     <div class="type-box" v-for="t in types" :key="t.id" @click="toShopList(t.id, t.name)">
@@ -73,6 +73,9 @@
       this.queryHotBlogsScroll();
     },
     methods: {
+      toInfo() {
+        location.href = "/info.html"
+      },
       queryTypes() {
         axios.get("/shop-type/list")
           .then(({data}) => {

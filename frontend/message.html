@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
+  <title>黑马点评</title>
+  <link rel="stylesheet" href="./css/element.css">
+  <link href="./css/message.css" rel="stylesheet">
+  <link href="./css/main.css" rel="stylesheet">
+</head>
+<body>
+<div id="app">
+  <div class="header">
+    <div class="header-back-btn" @click="goBack"><i class="el-icon-arrow-left"></i></div>
+    <div class="header-title">消息</div>
+    <div class="header-placeholder"></div>
+  </div>
+  <div class="message-list">
+    <div class="message-box" v-for="c in comments" :key="c.id" @click="toBlog(c)">
+      <div class="message-icon" @click.stop="toUser(c)">
+        <img :src="c.icon || '/imgs/icons/default-icon.png'" alt="">
+      </div>
+      <div class="message-info">
+        <div class="message-user">{{c.nickName}}</div>
+        <div class="message-content">{{c.content}}</div>
+        <div class="message-blog">评论了《{{c.blogTitle}}》</div>
+        <div class="message-time">{{util.formatDateTime(c.createTime)}}</div>
+      </div>
+    </div>
+    <div class="message-empty" v-if="!comments.length">暂无消息</div>
+    <div class="message-more" v-if="hasMore" @click="loadMore">加载更多</div>
+  </div>
+  <foot-bar :active-btn="3"></foot-bar>
+</div>
+<script src="./js/vue.js"></script>
+<script src="./js/axios.min.js"></script>
+<script src="./js/element.js"></script>
+<script src="./js/common.js"></script>
+<script src="./js/footer.js"></script>
+<script>
+  const app = new Vue({
+    el: "#app",
+    data: {
+      util,
+      comments: [], // 收到的评论
+      current: 1, // 页码
+      hasMore: false, // 是否还有下一页
+    },
+    created() {
+      this.queryMessages(1);
+    },
+    methods: {
+      goBack() {
+        history.back();
+      },
+      queryMessages(current) {
+        axios.get("/blog-comments/received?current=" + current)
+          .then(({data}) => {
+            this.comments = current === 1 ? data.list : this.comments.concat(data.list);
+            this.current = current;
+            this.hasMore = data.hasMore;
+          })
+          .catch(e => this.$message.error(e))
+      },
+      loadMore() {
+        this.queryMessages(this.current + 1);
+      },
+      toBlog(c) {
+        location.href = "/blog-detail.html?id=" + c.blogId;
+      },
+      toUser(c) {
+        if (c.userId) {
+          location.href = "/other-info.html?id=" + c.userId;
+        }
+      }
+    }
+  })
+</script>
+</body>
+</html>
