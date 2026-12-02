@@ -300,7 +300,7 @@
       querySignCount() {
         axios.post("/user/sign/count")
           .then(({data}) => this.signCount = data || 0)
-          .catch(e => console.log(e))
+          .catch(() => this.$message.error("签到状态查询失败，请稍后刷新重试"))
       },
       signIn() {
         // signCount 是本月连续签到天数且包含今天，>0 说明今天已经签过
@@ -309,8 +309,9 @@
           return;
         }
         axios.post("/user/sign")
-          .then(() => {
-            this.querySignCount();
+          .then(({data}) => {
+            // 签到接口直接返回最新连续天数，无需再查一次
+            this.signCount = data || 0;
             this.$message.success("签到成功");
           })
           .catch(err => this.$message.error(err))

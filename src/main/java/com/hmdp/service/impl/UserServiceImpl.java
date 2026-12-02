@@ -55,7 +55,6 @@ import java.util.concurrent.TimeUnit;
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IUserService {
 
 
-    // TODO
     // 用户登录功能：
     // 1. 发送验证码：校验手机号 → 60 秒冷却（setIfAbsent）→ 每日上限 10 次（INCR，首次设到次日零点）
     //    → 生成 6 位码存 login:code:{phone}（2 分钟）→ 重置失败计数；开发环境日志输出明文
@@ -81,6 +80,16 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     // 密码锁定：
     // 15 分钟窗口从第一次失败开始，INCR 不续期，所以到第 5 次时可能已不足 15 分钟；
     // passwordLockResult 用 getExpire 读实际剩余时间，提示里带「X 分钟/X 秒」，前端据此倒计时。
+    //
+    // 用户签到（Redis BitMap，按「本月」统计）：
+    // 1. 签到：按业务时区（Asia/Shanghai）取年月 → 拼 key sign:{userId}:{yyyy/MM}
+    //    → SETBIT offset=日-1 置 1；该命令返回旧值，false 表示今天首次签到
+    // 2. 落库：仅首次签到写 tb_sign（user_id/year/month/date/is_backup），
+    //    重复签到靠 (user_id,date) 唯一索引 + 捕获 DuplicateKeyException 兜底
+    // 3. 过期：EXPIREAT 把本月 key 保留到下月结束（固定绝对时间点，每日重设也不续期），避免 key 堆积
+    // 4. 返回：SETBIT 后直接统计连续天数并返回，前端无需再请求 /sign/count
+    // 5. 统计：BITFIELD u{日} 一次读出 1 号到今天的所有 bit（最低位=今天）→ 从低位往前数
+    //    → 遇 0 中断，得到「本月截至今天」的连续天数；今天未签为 0，跨月不累计
 
 
     private final StringRedisTemplate stringRedisTemplate;
@@ -94,6 +103,17 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
      */
     @Value("${hmdp.login.code-log-enabled:false}")
     private boolean codeLogEnabled;
+
+    /**
+     * 签到用的业务时区：签到、连续天数、跨月/跨日都按东八区算
+     */
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
+
+    /**
+     * 签到 key 的月份后缀格式（如 ":2026/12"）
+     */
+    private static final DateTimeFormatter SIGN_KEY_SUFFIX_FORMATTER = DateTimeFormatter.ofPattern(":yyyy/MM");
+
 
     /**
      * 校验并消费验证码，同时统计错误次数。
@@ -628,13 +648,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         // 1.获取当前用户
         Long userId = UserHolder.getUser().getId();
 
-        // 2.获取年月
-        LocalDateTime now = LocalDateTime.now();
+        // 2.获取年月（按业务时区，避免 UTC 服务器把当天算成前一天）
+        LocalDateTime now = LocalDateTime.now(BUSINESS_ZONE);
 
-        String keySuffix = now.format(DateTimeFormatter.ofPattern(":yyyy/MM"));
-
-        // 3.拼接key
-        String key = RedisConstants.USER_SIGN_KEY + userId + keySuffix;
+        // 3.拼接 key
+        String key = signKey(userId, now);
 
         // 4.获取当日具体天数
         int dayOfMonth = now.getDayOfMonth();
@@ -665,9 +683,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         // 给 key 设固定的绝对过期时间点（不是"多久后过期"）
         // 补上 JVM 默认时区，变成 ZonedDateTime——这一步才把它锚定到地球上的一个真实时刻
-        stringRedisTemplate.expireAt(key, Date.from(expireTime.atZone(ZoneId.systemDefault()).toInstant()));
+        stringRedisTemplate.expireAt(key, Date.from(expireTime.atZone(BUSINESS_ZONE).toInstant()));
 
-        return Result.ok();
+        // 8.直接把最新连续天数返回给前端，省掉一次 /user/sign/count 请求
+        return Result.ok(countConsecutiveDays(key, dayOfMonth));
     }
 
 
@@ -680,18 +699,23 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         // 1.获取当前用户
         Long userId = UserHolder.getUser().getId();
 
-        // 2.获取年月
-        LocalDateTime now = LocalDateTime.now();
+        // 2.获取年月（按业务时区，与 sign 保持一致）
+        LocalDateTime now = LocalDateTime.now(BUSINESS_ZONE);
 
-        String keySuffix = now.format(DateTimeFormatter.ofPattern(":yyyy/MM"));
-
-        // 3.拼接key
-        String key = RedisConstants.USER_SIGN_KEY + userId + keySuffix;
+        // 3.拼接 key
+        String key = signKey(userId, now);
 
         // 4.获取当日具体天数
         int dayOfMonth = now.getDayOfMonth();
 
-        // 5.一次取出本月 1 号到今天的 bit：结果的最低位是今天，最高位是 1 号
+        // 5.统计本月从 1 号到今天、截至今天的连续签到天数
+        return Result.ok(countConsecutiveDays(key, dayOfMonth));
+    }
+
+    /**
+     * 统计 key 对应月份从 1 号到 dayOfMonth 号、截至 dayOfMonth 号的连续签到天数
+     */
+    private int countConsecutiveDays(String key, int dayOfMonth) {
         List<Long> result = stringRedisTemplate.opsForValue().bitField(
                 key,
                 BitFieldSubCommands.create()
@@ -699,66 +723,36 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         );
 
         if (result == null || result.isEmpty()) {
-            return Result.ok(0);
+            return 0;
         }
 
         Long num = result.get(0);
-
         if (num == null || num == 0) {
-            return Result.ok(0);
+            return 0;
         }
 
-        // 6.从最低位（今天）往前逐位判断连续签到，遇到第一个 0 即中断
         int cnt = 0;
-
         while (true) {
-            // 让这个数字和1做与运算，得到数字的最后一个bit位，判断是否为0
+            // 取最低位（当天），为 0 说明连续中断
             if ((num & 1) == 0) {
-                // 是，未签到，结束
                 break;
-            } else {
-                // 否，已签到，计数器 + 1
-                cnt++;
             }
-            // 把数字右移一位，继续判断下一个bit位
+            cnt++;
+
+            // 右移一位，继续判断前一天
             num >>>= 1;
         }
 
-        return Result.ok(cnt);
+        return cnt;
+    }
+
+    /**
+     * 拼接签到 BitMap 的 key：sign:{userId}:{yyyy/MM}
+     */
+    private String signKey(Long userId, LocalDateTime now) {
+        return RedisConstants.USER_SIGN_KEY + userId + now.format(SIGN_KEY_SUFFIX_FORMATTER);
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
