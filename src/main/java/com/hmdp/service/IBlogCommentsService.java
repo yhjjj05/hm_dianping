@@ -21,4 +21,24 @@ public interface IBlogCommentsService extends IService<BlogComments> {
      * 分页查询我发布的笔记收到的评论（不含自己发的，最新在前）
      */
     Result queryReceivedComments(Integer current);
+
+    /**
+     * 统计我发布的笔记收到的未读评论数（消息红点用）
+     */
+    Result queryUnreadCount();
+
+    /**
+     * 把我发布的笔记收到的评论全部标记为已读
+     */
+    Result markAllReceivedRead();
+
+    /**
+     * 删除评论：只能删自己的，同时把笔记评论数 -1
+     */
+    Result deleteComment(Long id);
+
+    /**
+     * 点赞 / 取消点赞评论（同一接口切换）
+     */
+    Result likeComment(Long id);
 }

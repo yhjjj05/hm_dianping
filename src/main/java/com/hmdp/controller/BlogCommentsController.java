@@ -4,9 +4,11 @@ import com.hmdp.common.Result;
 import com.hmdp.pojo.dto.BlogCommentDTO;
 import com.hmdp.service.IBlogCommentsService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -47,5 +49,41 @@ public class BlogCommentsController {
     @GetMapping("/received")
     public Result queryReceivedComments(@RequestParam(value = "current", defaultValue = "1") Integer current) {
         return blogCommentsService.queryReceivedComments(current);
+    }
+
+
+    /**
+     * 查询我发布的笔记收到的未读评论数（消息红点用）
+     */
+    @GetMapping("/unread-count")
+    public Result queryUnreadCount() {
+        return blogCommentsService.queryUnreadCount();
+    }
+
+
+    /**
+     * 把我收到的评论全部标记为已读
+     */
+    @PostMapping("/read")
+    public Result markAllReceivedRead() {
+        return blogCommentsService.markAllReceivedRead();
+    }
+
+
+    /**
+     * 点赞 / 取消点赞评论
+     */
+    @PutMapping("/like/{id}")
+    public Result likeComment(@PathVariable("id") Long id) {
+        return blogCommentsService.likeComment(id);
+    }
+
+
+    /**
+     * 删除评论（只能删自己的）
+     */
+    @DeleteMapping("/{id}")
+    public Result deleteComment(@PathVariable("id") Long id) {
+        return blogCommentsService.deleteComment(id);
     }
 }

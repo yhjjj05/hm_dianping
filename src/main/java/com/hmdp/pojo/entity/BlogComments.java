@@ -56,9 +56,14 @@ public class BlogComments implements Serializable {
     private Integer liked;
 
     /**
-     * 状态，0：正常，1：被举报，2：禁止查看
+     * 状态，0：正常，1：禁止查看
      */
     private Boolean status;
+
+    /**
+     * 是否已读，0：未读，1：已读（仅笔记作者查看"收到的评论"时使用）
+     */
+    private Boolean isRead;
 
     /**
      * 评论人昵称（非表字段，查询时批量填充）
@@ -77,6 +82,12 @@ public class BlogComments implements Serializable {
      */
     @TableField(exist = false)
     private String blogTitle;
+
+    /**
+     * 当前登录用户是否已点赞该评论（非表字段，查询时填充）
+     */
+    @TableField(exist = false)
+    private Boolean isLike;
 
     /**
      * 创建时间

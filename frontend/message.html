@@ -48,10 +48,16 @@
     },
     created() {
       this.queryMessages(1);
+      this.markMessagesRead();
     },
     methods: {
       goBack() {
         history.back();
+      },
+      markMessagesRead() {
+        axios.post("/blog-comments/read")
+          .then(() => window.dispatchEvent(new Event("messages-read")))
+          .catch(e => console.log(e))
       },
       queryMessages(current) {
         axios.get("/blog-comments/received?current=" + current)

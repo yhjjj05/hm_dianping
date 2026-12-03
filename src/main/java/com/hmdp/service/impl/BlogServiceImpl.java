@@ -427,7 +427,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
             return Result.fail("取消点赞失败，请稍后重试");
         }
 
-        if (removed != null && removed > 0) {
+        if (removed > 0) {
             // 5.DB 计数 - 1
             if (!decreaseLiked(id)) {
                 // 失败，把成员加回集合

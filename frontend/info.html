@@ -67,10 +67,43 @@
           flex-direction: column;
       }
 
+      /* 关注的人：一行横向滑动，笔记流占满剩余高度 */
       .follow-pane .user-scroll {
-          height: auto;
-          max-height: 45%;
+          height: 72px;
           flex-shrink: 0;
+          display: flex;
+          overflow-x: auto;
+          overflow-y: hidden;
+          -webkit-overflow-scrolling: touch;
+      }
+
+      .follow-pane .follow-info {
+          flex: 0 0 auto;
+          width: 64px;
+          padding: 6px 4px;
+          flex-direction: column;
+          justify-content: flex-start;
+      }
+
+      .follow-pane .follow-info-icon {
+          width: 40px;
+          height: 40px;
+          margin: 0 auto;
+      }
+
+      .follow-pane .follow-info-name {
+          width: 56px;
+          padding: 0;
+          margin-top: 2px;
+          font-size: 11px;
+          text-align: center;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+      }
+
+      .follow-pane .user-empty {
+          flex: 0 0 100%;
       }
 
       .follow-pane .blog-list {
@@ -123,7 +156,6 @@
           <div class="blog-del" @click.stop="deleteBlog(b)">删除</div>
         </div>
       </el-tab-pane>
-      <el-tab-pane label="评价" name="2">评价</el-tab-pane>
       <el-tab-pane :label="'粉丝(' + followers + ')'" name="3">
         <div class="user-scroll">
           <div class="follow-info" v-for="u in followersList" :key="u.id" @click="toOtherInfo(u.id)">
@@ -147,7 +179,6 @@
             <div class="follow-info-name">
               <div class="name">{{u.nickName}}</div>
             </div>
-            <div class="follow-info-btn">去看看</div>
           </div>
           <div class="user-empty" v-if="!followeeList.length">还没有关注任何人</div>
         </div>

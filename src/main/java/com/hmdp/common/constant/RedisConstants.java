@@ -70,6 +70,9 @@ public class RedisConstants {
     public static final String ID_WORKER_KEY_PREFIX = "icr:";
 
     public static final String BLOG_LIKED_KEY = "blog:liked:";
+
+    /** 评论点赞集合，ZSet 成员为点赞用户 id，score 为点赞时间戳 */
+    public static final String COMMENT_LIKED_KEY = "comment:liked:";
     public static final String FEED_KEY = "feed:";
     public static final String SHOP_GEO_KEY = "shop:geo:";
     public static final String USER_SIGN_KEY = "sign:";

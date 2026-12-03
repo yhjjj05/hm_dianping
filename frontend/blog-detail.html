@@ -98,6 +98,12 @@
               <span class="comment-time">{{util.formatDateTime(c.createTime)}}</span>
             </div>
             <div class="comment-content">{{c.content}}</div>
+            <div class="comment-actions">
+              <span class="comment-like" :class="{liked: c.isLike}" @click="toggleCommentLike(c)">
+                <i class="el-icon-thumb"></i> {{c.liked || 0}}
+              </span>
+              <span class="comment-delete" v-if="user.id === c.userId" @click="deleteComment(c)">删除</span>
+            </div>
           </div>
         </div>
         <div class="comment-empty" v-if="!comments.length">还没有评论，快来抢沙发</div>
@@ -241,6 +247,30 @@
             this.queryComments(1);
           })
           .catch(e => this.$message.error(e))
+      },
+      toggleCommentLike(c) {
+        axios.put("/blog-comments/like/" + c.id)
+          .then(() => {
+            c.isLike = !c.isLike;
+            c.liked = (c.liked || 0) + (c.isLike ? 1 : -1);
+          })
+          .catch(e => this.$message.error(e))
+      },
+      deleteComment(c) {
+        this.$confirm("确定删除这条评论吗？", "提示", {
+          confirmButtonText: "删除",
+          cancelButtonText: "取消",
+          type: "warning"
+        }).then(() => axios.delete("/blog-comments/" + c.id))
+          .then(() => {
+            this.$message.success("删除成功");
+            this.comments = this.comments.filter(item => item.id !== c.id);
+            this.blog.comments = Math.max((this.blog.comments || 1) - 1, 0);
+          })
+          .catch(err => {
+            // 点取消时 err 是 "cancel"，不弹错误提示
+            if (err !== "cancel") this.$message.error(err)
+          })
       },
       addLike(){
         axios.put("/blog/like/" +this.blog.id)
