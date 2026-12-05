@@ -1,4 +1,4 @@
-# 黑马点评（hm-dianping）
+# 寻好店（hm-dianping）
 
 基于 Spring Boot + Redis + MySQL 的本地生活点评平台，包含商户查询缓存、优惠券秒杀、达人探店、点赞关注与好友关注等模块。前端为 nginx 托管的静态页面。
 

@@ -118,9 +118,12 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
     @Transactional
     public Result saveComment(BlogCommentDTO dto) {
         // 1. 笔记必须存在
-        if (blogMapper.selectById(dto.getBlogId()) == null) {
+        Blog blog = blogMapper.selectById(dto.getBlogId());
+        if (blog == null) {
             return Result.fail("笔记不存在");
         }
+
+        Long userId = UserHolder.getUser().getId();
 
         // 2. 组装评论：一级评论 parent_id=0、answer_id=0；
         // 回复由前端传 answerId（被回复的那条），楼根 parent_id 由后端推导
@@ -147,14 +150,15 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
         }
 
         BlogComments comment = new BlogComments()
-                .setUserId(UserHolder.getUser().getId())
+                .setUserId(userId)
                 .setBlogId(dto.getBlogId())
                 .setParentId(parentId)
                 .setAnswerId(answerId)
                 .setContent(dto.getContent().trim())
                 .setLiked(0)
                 .setStatus(false)
-                .setIsRead(false);
+                // 自己给自己笔记发的评论/回复不需要消息提醒，直接算已读
+                .setIsRead(blog.getUserId().equals(userId));
 
         if (!save(comment)) {
             return Result.fail("评论失败，请稍后重试");

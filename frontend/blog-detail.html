@@ -3,12 +3,13 @@
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-  <title>黑马点评</title>
+  <title>寻好店</title>
   <!-- 引入样式 -->
   <link rel="stylesheet" href="./css/element.css">
 
   <link href="./css/blog-detail.css" rel="stylesheet">
   <link href="./css/main.css" rel="stylesheet">
+  <link href="./css/theme.css" rel="stylesheet">
 
   <style type="text/css">
     .header{
@@ -22,7 +23,7 @@
     }
   </style>
 </head>
-<body>
+<body class="page-blog-detail">
 <div id="app">
   <div class="header">
     <div class="header-back-btn" @click="goBack"><i class="el-icon-arrow-left"></i></div>
@@ -55,7 +56,7 @@
     </div>
     <div class="blog-text" v-html="blog.content">
     </div>
-    <div class="shop-basic">
+    <div class="shop-basic" @click="toShopDetail">
       <div class="shop-icon">
         <img :src="shop.image" alt="">
       </div>
@@ -103,10 +104,43 @@
               <span class="comment-like" :class="{liked: c.isLike}" @click="toggleCommentLike(c)">
                 <i class="el-icon-thumb"></i> {{c.liked || 0}}
               </span>
+              <span class="comment-reply" @click="replyTo(c, c)">回复</span>
               <span class="comment-delete" v-if="user.id === c.userId" @click="deleteComment(c)">删除</span>
               <span class="comment-hide" v-if="user.id === blog.userId" @click="toggleCommentVisible(c)">
                 {{c.status ? '恢复' : '隐藏'}}
               </span>
+            </div>
+            <div class="comment-replies" v-if="(c.replyCount || 0) > 0">
+              <div class="reply-item" v-for="r in c.replies" :key="r.id" :class="{hidden: r.status}">
+                <div class="reply-icon">
+                  <img :src="r.icon || '/imgs/icons/default-icon.png'" alt="">
+                </div>
+                <div class="reply-info">
+                  <div class="reply-user">
+                    {{r.nickName}}
+                    <span class="reply-target" v-if="r.answerId !== c.id">回复 @{{r.replyToNickName}}</span>
+                    <span class="comment-hidden-tag" v-if="r.status">已隐藏</span>
+                    <span class="comment-time">{{util.formatDateTime(r.createTime)}}</span>
+                  </div>
+                  <div class="comment-content">{{r.content}}</div>
+                  <div class="comment-actions">
+                    <span class="comment-like" :class="{liked: r.isLike}" @click="toggleCommentLike(r)">
+                      <i class="el-icon-thumb"></i> {{r.liked || 0}}
+                    </span>
+                    <span class="comment-reply" @click="replyTo(c, r)">回复</span>
+                    <span class="comment-delete" v-if="user.id === r.userId" @click="deleteReply(c, r)">删除</span>
+                    <span class="comment-hide" v-if="user.id === blog.userId" @click="toggleCommentVisible(r)">
+                      {{r.status ? '恢复' : '隐藏'}}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div class="reply-more" v-if="!c.repliesLoaded" @click="loadReplies(c)">
+                查看 {{c.replyCount}} 条回复
+              </div>
+              <div class="reply-more" v-else-if="c.replyHasMore" @click="loadMoreReplies(c)">
+                加载更多回复
+              </div>
             </div>
           </div>
         </div>
@@ -195,6 +229,12 @@
           location.href = "/other-info.html?id=" + this.blog.userId
         }
       },
+      toShopDetail() {
+        if (!this.shop.id) {
+          return;
+        }
+        location.href = "/shop-detail.html?id=" + this.shop.id;
+      },
       queryBlogById(id) {
         axios.get("/blog/" + id)
           .then(({data}) => {
@@ -224,11 +264,19 @@
       queryComments(current) {
         axios.get("/blog-comments/of/blog/" + this.blog.id + "?current=" + current)
           .then(({data}) => {
+            // 回复列表的状态放在一级评论对象上，Vue2 必须提前建好这些字段才能响应式更新
+            data.list.forEach(c => this.initReplyState(c));
             this.comments = current === 1 ? data.list : this.comments.concat(data.list);
             this.commentCurrent = current;
             this.commentHasMore = data.hasMore;
           })
           .catch(e => this.$message.error(e))
+      },
+      initReplyState(c) {
+        c.replies = [];
+        c.repliesLoaded = false;
+        c.replyCurrent = 0;
+        c.replyHasMore = false;
       },
       loadMoreComments() {
         this.queryComments(this.commentCurrent + 1);
@@ -251,6 +299,69 @@
             this.queryComments(1);
           })
           .catch(e => this.$message.error(e))
+      },
+      replyTo(root, target) {
+        const title = '回复 @' + target.nickName;
+        this.$prompt('', title, {
+          inputType: 'textarea',
+          inputPlaceholder: title + '…',
+          confirmButtonText: '发送',
+          cancelButtonText: '取消',
+          inputValidator: value => (value && value.trim() ? true : '回复内容不能为空')
+        }).then(({value}) => this.sendReply(root, target, value))
+          .catch(() => {})
+      },
+      sendReply(root, target, content) {
+        axios.post("/blog-comments", {
+          blogId: this.blog.id,
+          content: content.trim(),
+          answerId: target.id
+        })
+          .then(() => {
+            this.$message.success("回复成功");
+            this.blog.comments = (this.blog.comments || 0) + 1;
+            root.replyCount = (root.replyCount || 0) + 1;
+            // 已展开的楼刷新第一页；回复多了会在最后一页，用户继续点“加载更多”
+            if (root.repliesLoaded) {
+              this.loadReplies(root);
+            }
+          })
+          .catch(e => this.$message.error(e))
+      },
+      loadReplies(root) {
+        this.queryReplies(root, 1, true);
+      },
+      loadMoreReplies(root) {
+        this.queryReplies(root, root.replyCurrent + 1, false);
+      },
+      queryReplies(root, current, reset) {
+        axios.get("/blog-comments/" + root.id + "/replies?current=" + current)
+          .then(({data}) => {
+            root.replies = reset ? data.list : root.replies.concat(data.list);
+            root.replyCurrent = current;
+            root.repliesLoaded = true;
+            root.replyHasMore = data.hasMore;
+          })
+          .catch(e => this.$message.error(e))
+      },
+      deleteReply(root, r) {
+        this.$confirm("确定删除这条回复吗？", "提示", {
+          confirmButtonText: "删除",
+          cancelButtonText: "取消",
+          type: "warning"
+        }).then(() => axios.delete("/blog-comments/" + r.id))
+          .then(() => {
+            this.$message.success("删除成功");
+            root.replies = root.replies.filter(item => item.id !== r.id);
+            root.replyCount = Math.max((root.replyCount || 1) - 1, 0);
+            // 已隐藏的回复删除时后端不扣计数
+            if (!r.status) {
+              this.blog.comments = Math.max((this.blog.comments || 1) - 1, 0);
+            }
+          })
+          .catch(err => {
+            if (err !== "cancel") this.$message.error(err)
+          })
       },
       toggleCommentVisible(c) {
         // 传目标状态：当前隐藏(status=1)则恢复为可见(true)，当前可见则隐藏(false)
@@ -280,8 +391,11 @@
         }).then(() => axios.delete("/blog-comments/" + c.id))
           .then(() => {
             this.$message.success("删除成功");
-            this.comments = this.comments.filter(item => item.id !== c.id);
-            this.blog.comments = Math.max((this.blog.comments || 1) - 1, 0);
+            // 一级评论会连带删除整楼，条数以服务端为准
+            axios.get("/blog/" + this.blog.id)
+              .then(({data}) => this.blog.comments = data.comments)
+              .catch(() => {});
+            this.queryComments(1);
           })
           .catch(err => {
             // 点取消时 err 是 "cancel"，不弹错误提示

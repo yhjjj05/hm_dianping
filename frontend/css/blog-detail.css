@@ -270,20 +270,23 @@
     padding: 12px 0;
     cursor: pointer;
 }
-/* 评论底部：点赞 / 删除 */
+/* 评论底部：点赞 / 回复 / 删除 / 隐藏 */
 .comment-actions {
     margin-top: 6px;
     display: flex;
     align-items: center;
+    gap: 15px;
     font-size: 12px;
     color: #82848a;
 }
 .comment-actions .comment-like {
-    margin-right: 15px;
     cursor: pointer;
 }
 .comment-actions .comment-like.liked {
     color: #ff6633;
+}
+.comment-actions .comment-reply {
+    cursor: pointer;
 }
 .comment-actions .comment-delete {
     color: #ff6633;
@@ -306,4 +309,65 @@
 .comment-actions .comment-hide {
     color: #ff6633;
     cursor: pointer;
+}
+
+/* 楼中楼：头像左侧，昵称与内容上下排列，时间最右 */
+.comment-replies {
+    margin-top: 8px;
+    padding-left: 10px;
+    border-left: 2px solid #f0f0f0;
+}
+.reply-item {
+    display: flex;
+    align-items: flex-start;
+    margin-top: 10px;
+}
+.reply-item.hidden {
+    opacity: 0.55;
+}
+.reply-icon {
+    width: 34px;
+    flex-shrink: 0;
+}
+.reply-icon img {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+}
+.reply-info {
+    flex: 1;
+    min-width: 0;
+}
+.reply-user {
+    display: flex;
+    align-items: center;
+    font-size: 13px;
+}
+.reply-user .comment-time {
+    margin-left: auto;
+    font-size: 11px;
+    color: #82848a;
+}
+.reply-user .comment-hidden-tag {
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background-color: #999;
+    color: #fff;
+    font-size: 10px;
+}
+.reply-user .reply-target {
+    margin-left: 4px;
+    color: #82848a;
+    font-size: 11px;
+}
+.reply-info .comment-content {
+    padding: 3px 0 0;
+    font-size: 13px;
+}
+.reply-more {
+    color: #427fc4;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 6px 0 0;
 }

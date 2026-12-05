@@ -1,0 +1,931 @@
+/* 寻好店统一视觉：暖橙主色 + 白卡片 + 柔和阴影 */
+
+body {
+    background-color: #f7f5f5;
+    color: #222;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+/* 通用顶栏（消息页、个人主页） */
+.page-message .header,
+.page-info .header {
+    position: relative;
+    border-bottom: none;
+    background-color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .04);
+}
+.page-message .header-title,
+.page-info .header-title {
+    width: 100%;
+    font-size: 17px;
+    font-weight: 600;
+    color: #222;
+}
+.page-message .header-back-btn,
+.page-info .header-back-btn {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: auto;
+    height: auto;
+    font-size: 20px;
+    color: #333;
+    z-index: 2;
+}
+.page-message .header-placeholder {
+    width: 0;
+}
+
+/* 底栏 */
+.foot {
+    background-color: #fff;
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, .05);
+}
+.foot-text {
+    font-size: 9px;
+    margin-top: 0;
+}
+
+/* ---------------- 首页 ---------------- */
+.page-index .search-bar {
+    background: linear-gradient(135deg, #ff8a4c, #ff5a1f);
+    padding: 0 14px;
+    gap: 10px;
+}
+.page-index .city-btn {
+    font-size: 13px;
+    white-space: nowrap;
+}
+.page-index .search-input {
+    flex: 1;
+    width: auto;
+}
+.page-index .search-input .el-input__inner {
+    height: 34px;
+    line-height: 34px;
+    padding-left: 30px;
+    border: none;
+    border-radius: 17px;
+    background-color: rgba(255, 255, 255, .95);
+    font-size: 13px;
+}
+.page-index .search-input .el-input__icon {
+    line-height: 34px;
+}
+.page-index .header-icon {
+    font-size: 18px;
+}
+
+.page-index .type-list {
+    height: 25%;
+    padding: 12px 6px 0;
+    background-color: #fff;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, .04);
+    align-content: flex-start;
+    box-sizing: border-box;
+}
+.page-index .type-box {
+    width: 17%;
+    margin-bottom: 10px;
+}
+.page-index .type-box img {
+    width: 44px;
+    height: 44px;
+    object-fit: contain;
+}
+.page-index .type-text {
+    margin-top: 4px;
+    margin-bottom: 0;
+    color: #333;
+    font-size: 11px;
+}
+
+.page-index .blog-list {
+    height: 60%;
+    padding: 2px 10px;
+    background-color: transparent;
+    box-sizing: border-box;
+    align-content: flex-start;
+    align-items: flex-start;
+}
+.page-index .blog-box {
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .06);
+}
+.page-index .blog-img img {
+    display: block;
+    width: 100%;
+    height: 150px;
+    object-fit: cover;
+    border-radius: 0;
+}
+.page-index .blog-title {
+    width: auto;
+    height: auto;
+    padding: 8px 10px 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: #222;
+}
+.page-index .blog-foot {
+    margin: 8px 0 10px;
+    padding: 0 10px;
+    align-items: center;
+}
+.page-index .blog-user-icon {
+    width: 20px;
+    flex: none;
+    margin-right: 6px;
+}
+.page-index .blog-user-icon img {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+.page-index .blog-user-name {
+    flex: 1;
+    width: auto;
+    font-size: 11px;
+    color: #82848a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.page-index .blog-liked {
+    width: auto;
+    align-items: center;
+    gap: 3px;
+    font-size: 11px;
+    color: #82848a;
+}
+.page-index .blog-liked img {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+}
+
+/* ---------------- 消息 ---------------- */
+.page-message .message-list {
+    padding: 10px 12px;
+    background-color: transparent;
+}
+.page-message .message-box {
+    padding: 14px;
+    margin-bottom: 10px;
+    border-bottom: none;
+    border-radius: 14px;
+    background-color: #fff;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .05);
+}
+.page-message .message-icon img {
+    width: 44px;
+    height: 44px;
+}
+.page-message .message-user {
+    color: #222;
+}
+.page-message .message-content {
+    font-size: 13px;
+    color: #555;
+}
+.page-message .message-time {
+    color: #aaa;
+}
+
+/* ---------------- 个人主页 ---------------- */
+.page-info .basic {
+    height: 15%;
+    background: linear-gradient(180deg, #fff4ec 0%, #ffffff 100%);
+}
+.page-info .basic-icon {
+    width: 72px;
+    height: 72px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, .08);
+}
+.page-info .basic-info .name {
+    font-size: 17px;
+}
+.page-info .basic-info span {
+    padding: 2px 8px;
+    border-radius: 10px;
+    background-color: #fff3ec;
+    color: #ff6633;
+    font-size: 11px;
+}
+.page-info .edit-btn {
+    line-height: 26px;
+    border: 1px solid #ffd7c4;
+    border-radius: 16px;
+    background-color: #fff;
+    color: #ff6633;
+    font-size: 12px;
+    box-shadow: none;
+}
+.page-info .sign-btn {
+    line-height: 26px;
+    border-radius: 16px;
+    box-shadow: none;
+}
+.page-info .logout-btn {
+    width: auto;
+    height: 24px;
+    line-height: 24px;
+    padding: 0 10px;
+    border-radius: 12px;
+    background-color: #f5f5f5;
+    color: #999;
+    box-shadow: none;
+}
+.page-info .introduce {
+    padding-top: 4px;
+    padding-bottom: 12px;
+    color: #666;
+    font-size: 13px;
+}
+
+.page-info .el-tabs__header {
+    margin: 0;
+    background-color: #fff;
+}
+.page-info .el-tabs__nav-wrap::after {
+    height: 0;
+}
+.page-info .el-tabs__item {
+    font-size: 14px;
+    font-weight: 500;
+    color: #666;
+}
+.page-info .el-tabs__item.is-active {
+    color: #ff6633;
+    font-weight: 600;
+}
+.page-info .el-tabs__active-bar {
+    height: 3px;
+    border-radius: 2px;
+}
+
+/* 笔记 tab 的卡片 */
+.page-info .blog-item {
+    width: auto;
+    height: 92px;
+    margin: 10px 12px;
+    padding: 10px;
+    box-sizing: border-box;
+    border-radius: 14px;
+    background-color: #fff;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .06);
+}
+.page-info .blog-item .blog-img {
+    width: 72px;
+    height: 72px;
+    border-radius: 10px;
+    overflow: hidden;
+}
+.page-info .blog-item .blog-img img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.page-info .blog-item .blog-title {
+    width: auto;
+    padding: 0;
+    color: #222;
+    font-size: 13px;
+}
+.page-info .blog-item .blog-del {
+    padding: 2px 10px;
+    border: 1px solid #ffd7c4;
+    border-radius: 12px;
+}
+
+/* 粉丝列表的卡片（关注 tab 是横滑，保持原样） */
+.page-info .el-tab-pane:not(.follow-pane) .user-scroll {
+    padding: 8px 12px;
+    box-sizing: border-box;
+}
+.page-info .el-tab-pane:not(.follow-pane) .follow-info {
+    margin-bottom: 8px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: #fff;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .04);
+}
+.page-info .follow-info-btn {
+    width: auto;
+    padding: 0 10px;
+    border: none;
+    border-radius: 12px;
+    background-color: #fff3ec;
+    color: #ff6633;
+}
+
+/* 关注 tab 的笔记流卡片 */
+.page-info .follow-pane .blog-list {
+    align-content: flex-start;
+    align-items: flex-start;
+}
+.page-info .blog-box {
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .06);
+}
+.page-info .blog-img2 img {
+    display: block;
+    width: 100%;
+    height: 150px;
+    object-fit: cover;
+    border-radius: 0;
+}
+
+/* ---------------- 他人主页 ---------------- */
+.page-other-info .logout-btn {
+    width: auto;
+    height: 28px;
+    line-height: 26px;
+    padding: 0 14px;
+    box-sizing: border-box;
+    border: 1px solid #ff6633;
+    border-radius: 14px;
+    background-color: #fff;
+    color: #ff6633;
+    font-size: 12px;
+    box-shadow: none;
+}
+.page-other-info .el-tab-pane {
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding-bottom: 8px;
+}
+.page-other-info .common-tip {
+    padding: 10px 16px 4px;
+    color: #999;
+    font-size: 12px;
+}
+.page-other-info .el-tab-pane .follow-info {
+    margin: 8px 12px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: #fff;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .04);
+}
+
+/* ---------------- 店铺列表 ---------------- */
+.page-shop-list {
+    background-color: #f7f5f5;
+}
+.page-shop-list #app {
+    background-color: #f7f5f5;
+}
+.page-shop-list .header {
+    border-bottom: none;
+    background-color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .04);
+}
+.page-shop-list .header-back-btn {
+    color: #333;
+    font-size: 20px;
+}
+.page-shop-list .header-title {
+    font-size: 17px;
+    font-weight: 600;
+    color: #222;
+}
+.page-shop-list .header-search {
+    color: #666;
+}
+.page-shop-list .sort-bar {
+    background-color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .03);
+}
+.page-shop-list .sort-item {
+    color: #555;
+}
+.page-shop-list .shop-list {
+    padding: 10px 12px;
+    box-sizing: border-box;
+    background-color: transparent;
+}
+.page-shop-list .shop-box {
+    margin-bottom: 10px;
+    padding: 12px;
+    border-radius: 14px;
+    background-color: #fff;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .06);
+}
+.page-shop-list .shop-img {
+    padding: 0;
+    margin-right: 12px;
+}
+.page-shop-list .shop-img img {
+    display: block;
+    width: 92px;
+    height: 92px;
+    border-radius: 10px;
+    object-fit: cover;
+}
+.page-shop-list .shop-info {
+    width: auto;
+    flex: 1;
+    min-width: 0;
+}
+.page-shop-list .shop-title {
+    color: #222;
+}
+.page-shop-list .shop-area {
+    color: #999;
+    font-size: 12px;
+}
+.page-shop-list .shop-avg {
+    color: #ff6633;
+    font-size: 12px;
+    font-weight: 600;
+}
+.page-shop-list .shop-address {
+    color: #999;
+    font-size: 12px;
+}
+.page-shop-list .shop-address span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---------------- 店铺详情 ---------------- */
+.page-shop-detail {
+    background-color: #f7f5f5;
+}
+.page-shop-detail .header {
+    border-bottom: none;
+    background-color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .04);
+}
+.page-shop-detail .header-back-btn {
+    color: #333;
+    font-size: 20px;
+}
+.page-shop-detail .header-share {
+    color: #999;
+}
+.page-shop-detail .shop-info-box {
+    padding: 14px 16px 10px;
+    background-color: #fff;
+}
+.page-shop-detail .shop-title {
+    margin-top: 0;
+    color: #222;
+}
+.page-shop-detail .shop-rate-info {
+    color: #999;
+}
+.page-shop-detail .shop-rank span {
+    border-radius: 10px;
+}
+.page-shop-detail .shop-images img {
+    height: 106px;
+    width: 145px;
+    margin-right: 8px;
+    border: none;
+    border-radius: 10px;
+}
+.page-shop-detail .shop-address {
+    color: #666;
+}
+.page-shop-detail .shop-divider {
+    background-color: #f7f5f5;
+}
+.page-shop-detail .shop-open-time,
+.page-shop-detail .shop-voucher,
+.page-shop-detail .shop-comments {
+    padding: 14px 16px;
+    background-color: #fff;
+}
+.page-shop-detail .voucher-box {
+    background-color: #fff7f2;
+    border-radius: 12px;
+}
+.page-shop-detail .voucher-b {
+    background-color: #f7f5f5;
+}
+.page-shop-detail .voucher-btn {
+    width: auto;
+    min-width: 78px;
+    padding: 0 6px;
+    border-radius: 15px;
+    background: linear-gradient(90deg, #ff8a4c, #ff5a1f);
+}
+.page-shop-detail .voucher-btn.disable-btn {
+    background: #dedede;
+}
+.page-shop-detail .comments-head {
+    font-size: 15px;
+    color: #222;
+}
+.page-shop-detail .comment-tags {
+    justify-content: flex-start;
+    gap: 8px;
+}
+.page-shop-detail .comment-tags div {
+    width: auto;
+    padding: 4px 12px;
+    border: none;
+    border-radius: 14px;
+    background-color: #fff3ec;
+    color: #ff6633;
+    font-size: 12px;
+}
+.page-shop-detail .comment-box {
+    padding-top: 12px;
+    border-bottom: 1px solid #f5f5f5;
+}
+.page-shop-detail .comment-icon img {
+    width: 40px;
+    height: 40px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .06);
+}
+.page-shop-detail .copyright {
+    color: #ccc;
+}
+
+/* ---------------- 笔记详情 ---------------- */
+.page-blog-detail {
+    background-color: #f7f5f5;
+}
+.page-blog-detail .header {
+    border-bottom: none;
+    background-color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .04);
+}
+.page-blog-detail .header-back-btn {
+    color: #333;
+    font-size: 20px;
+}
+.page-blog-detail .header-share {
+    color: #999;
+}
+.page-blog-detail .blog-divider {
+    background-color: #f7f5f5;
+}
+.page-blog-detail .basic {
+    padding: 14px 16px 6px;
+    background-color: #fff;
+}
+.page-blog-detail .basic-icon {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .08);
+}
+.page-blog-detail .basic-info .name {
+    color: #222;
+    font-size: 14px;
+}
+.page-blog-detail .basic-info .time {
+    padding: 0;
+    opacity: 1;
+    color: #999;
+    font-size: 11px;
+}
+.page-blog-detail .logout-btn {
+    width: 82px;
+    height: 28px;
+    line-height: 26px;
+    border-radius: 14px;
+    background-color: #fff;
+    border: 1px solid #ff6633;
+    color: #ff6633;
+    box-shadow: none;
+    box-sizing: border-box;
+}
+.page-blog-detail .blog-text {
+    width: auto;
+    padding: 12px 16px 16px;
+    background-color: #fff;
+    font-size: 14px;
+    line-height: 1.7;
+    color: #333;
+}
+.page-blog-detail .shop-basic {
+    width: auto;
+    margin: 12px 16px;
+    padding: 14px;
+    box-sizing: border-box;
+    border-radius: 14px;
+    background-color: #fff;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .06);
+    cursor: pointer;
+}
+.page-blog-detail .shop-icon {
+    border-radius: 10px;
+    overflow: hidden;
+}
+.page-blog-detail .shop-icon img {
+    object-fit: cover;
+}
+.page-blog-detail .zan-box {
+    width: auto;
+    margin: 0 16px;
+    padding: 14px 0 18px;
+    background-color: #fff;
+}
+.page-blog-detail .blog-comments {
+    margin-top: 8px;
+    padding: 14px 16px 8px;
+    background-color: #fff;
+    border-radius: 16px 16px 0 0;
+}
+.page-blog-detail .comments-head {
+    font-size: 15px;
+    color: #222;
+}
+.page-blog-detail .comment-list .comment-box {
+    padding: 12px 0;
+    border-bottom: 1px solid #f5f5f5;
+}
+.page-blog-detail .comment-list .comment-box:last-child {
+    border-bottom: none;
+}
+.page-blog-detail .comment-icon img {
+    width: 40px;
+    height: 40px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .06);
+}
+
+/* ---------------- 发布笔记 ---------------- */
+.page-blog-edit {
+    background-color: #f7f5f5;
+}
+.page-blog-edit .header {
+    padding: 14px 16px;
+    line-height: 24px;
+    background-color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .04);
+}
+.page-blog-edit .header-cancel-btn {
+    color: #666;
+    font-size: 14px;
+    font-weight: 500;
+}
+.page-blog-edit .header-title {
+    color: #222;
+    font-size: 17px;
+    font-weight: 600;
+}
+.page-blog-edit .header-commit-btn {
+    padding: 3px 16px;
+    border-radius: 16px;
+    background: linear-gradient(90deg, #ff8a4c, #ff5a1f);
+    box-shadow: 0 4px 10px rgba(255, 102, 51, .25);
+    font-size: 13px;
+}
+.page-blog-edit .upload-box {
+    padding: 16px;
+    background-color: #fff;
+}
+.page-blog-edit .upload-btn {
+    border: 1px dashed #ffc4a8;
+    border-radius: 12px;
+    background-color: #fff8f3;
+    color: #ff6633;
+}
+.page-blog-edit .pic-box {
+    border: none;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .08);
+}
+.page-blog-edit .pic-box img {
+    border-radius: 12px;
+}
+.page-blog-edit .pic-box i {
+    width: 18px;
+    height: 18px;
+    line-height: 18px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, .45);
+    color: #fff;
+    text-align: center;
+}
+.page-blog-edit .blog-title,
+.page-blog-edit .blog-content {
+    padding: 10px 16px;
+    background-color: #fff;
+}
+.page-blog-edit .blog-title input {
+    line-height: 34px;
+    border-bottom: 1px solid #f2f2f2;
+    color: #222;
+    font-size: 15px;
+}
+.page-blog-edit .blog-content textarea {
+    height: 280px;
+    color: #333;
+    font-size: 14px;
+    line-height: 1.7;
+    background-color: #fff;
+}
+.page-blog-edit .divider {
+    background-color: #f7f5f5;
+}
+.page-blog-edit .blog-shop {
+    padding: 14px 16px;
+    background-color: #fff;
+}
+.page-blog-edit .shop-left {
+    color: #222;
+}
+.page-blog-edit .shop-dialog {
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, .1);
+    overflow: hidden;
+}
+.page-blog-edit .search-input {
+    background-color: #f5f5f5;
+    border-radius: 16px;
+    line-height: 32px;
+}
+.page-blog-edit .search-input input {
+    background-color: transparent;
+    font-size: 13px;
+}
+.page-blog-edit .shop-item {
+    padding: 12px 0;
+    border-bottom: 1px solid #f5f5f5;
+}
+.page-blog-edit .shop-name {
+    font-size: 14px;
+}
+
+/* ---------------- 编辑资料 ---------------- */
+.page-info-edit {
+    background-color: #f7f5f5;
+}
+.page-info-edit .header {
+    position: relative;
+    border-bottom: none;
+    background-color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .04);
+}
+.page-info-edit .header-title {
+    width: 100%;
+    color: #222;
+    font-size: 17px;
+    font-weight: 600;
+}
+.page-info-edit .header-back-btn {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: auto;
+    height: auto;
+    color: #333;
+    font-size: 20px;
+    z-index: 2;
+}
+.page-info-edit .edit-container {
+    padding-bottom: 8%;
+    box-sizing: border-box;
+    background-color: transparent;
+}
+.page-info-edit .info-box {
+    margin: 10px 12px;
+    padding: 0 16px;
+    border-radius: 14px;
+    background-color: #fff;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .05);
+}
+.page-info-edit .info-item {
+    line-height: 48px;
+    font-size: 14px;
+}
+.page-info-edit .info-label {
+    color: #333;
+}
+.page-info-edit .info-btn {
+    color: #999;
+    font-size: 13px;
+}
+.page-info-edit .info-btn i {
+    color: #ccc;
+}
+.page-info-edit .info-btn img {
+    width: 35px;
+    height: 35px;
+    border-radius: 50%;
+}
+.page-info-edit .divider {
+    background-color: #f5f5f5;
+}
+
+/* ---------------- 全局组件微调 ---------------- */
+/* 确认框 / 输入框弹窗 */
+.el-message-box {
+    border: none;
+    border-radius: 16px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .12);
+}
+.el-message-box__header {
+    padding: 18px 20px 8px;
+}
+.el-message-box__title {
+    color: #222;
+    font-size: 16px;
+    font-weight: 600;
+}
+.el-message-box__content {
+    padding: 8px 20px 16px;
+    color: #555;
+    font-size: 14px;
+}
+.el-message-box__btns {
+    padding: 0 20px 8px;
+}
+.el-message-box__btns .el-button {
+    border-radius: 16px;
+}
+
+.el-dialog {
+    border-radius: 16px;
+    overflow: hidden;
+}
+.el-dialog__header {
+    padding: 18px 20px 8px;
+}
+.el-dialog__title {
+    color: #222;
+    font-size: 16px;
+    font-weight: 600;
+}
+.el-dialog__body {
+    padding: 8px 20px 16px;
+    color: #555;
+}
+
+/* 主按钮统一橙色渐变 */
+.el-button--primary {
+    border: none;
+    background: linear-gradient(90deg, #ff8a4c, #ff5a1f);
+}
+.el-button--primary:hover,
+.el-button--primary:focus {
+    background: linear-gradient(90deg, #ff9a63, #ff6a33);
+}
+.el-button--primary.is-disabled,
+.el-button--primary.is-disabled:hover {
+    background: #f0f0f0;
+    color: #b8b8b8;
+}
+
+/* 顶部提示条 */
+.el-message {
+    min-width: 0;
+    max-width: 80%;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .08);
+}
+
+/* 下拉菜单 */
+.el-dropdown-menu {
+    padding: 6px;
+    border: none;
+    border-radius: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .1);
+}
+.el-dropdown-menu__item {
+    border-radius: 8px;
+    font-size: 13px;
+}
+.el-dropdown-menu__item:hover {
+    background-color: #fff3ec;
+    color: #ff6633;
+}
+
+/* 占位符 */
+input::placeholder,
+textarea::placeholder,
+.el-input__inner::placeholder {
+    color: #bbb;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+}
+::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, .12);
+    border-radius: 2px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+/* 空状态 */
+.comment-empty,
+.message-empty,
+.user-empty {
+    color: #aaa;
+    font-size: 13px;
+}

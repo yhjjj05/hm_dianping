@@ -3,30 +3,152 @@
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-  <title>黑马点评</title>
+  <title>寻好店</title>
   <link rel="stylesheet" href="./css/element.css">
   <link href="./css/main.css" rel="stylesheet">
   <link href="./css/login.css" rel="stylesheet">
 
   <style type="text/css">
-      .el-radio__input.is-checked .el-radio__inner {
-          border-color: #F63;
-          background: #F63;
-      }
-      .el-input__inner:focus {
-          border: 1px solid #F63;
-      }
-      /* 密码登录页：表单按内容高度排布，协议沉到页面最底部 */
-      .content {
-          box-sizing: border-box;
-      }
-      .login-form {
-          height: auto;
-      }
-      .login-radio {
-          height: auto;
-          margin-top: auto;
-      }
+    /* 仅本页生效：密码登录页，与手机快捷登录页保持同一套视觉 */
+    .header {
+        position: relative;
+        border-bottom: none;
+        background-color: transparent;
+    }
+    .header-title {
+        width: 100%;
+        font-size: 17px;
+        font-weight: 600;
+        color: #333;
+    }
+    .header-back-btn {
+        position: absolute;
+        left: 12px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: auto;
+        height: auto;
+        font-size: 20px;
+        color: #333;
+    }
+
+    .content {
+        height: 93%;
+        padding: 0 24px;
+        box-sizing: border-box;
+        background: linear-gradient(180deg, #fff8f3 0%, #f7f5f5 45%);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+    .login-main {
+        padding-top: 52px;
+    }
+    .login-brand {
+        margin-bottom: 36px;
+        text-align: center;
+    }
+    .login-logo {
+        width: 64px;
+        height: 64px;
+        margin: 0 auto 16px;
+        border-radius: 20px;
+        background: linear-gradient(135deg, #ff9a63, #ff5a1f);
+        box-shadow: 0 10px 22px rgba(255, 102, 51, .28);
+        color: #fff;
+        font-size: 18px;
+        font-weight: 700;
+        line-height: 64px;
+        letter-spacing: 1px;
+    }
+    .login-welcome {
+        font-size: 22px;
+        font-weight: 600;
+        color: #222;
+    }
+    .login-sub {
+        margin-top: 8px;
+        font-size: 12px;
+        color: #999;
+    }
+
+    .login-form {
+        height: auto;
+    }
+    .login-input .el-input__inner {
+        height: 46px;
+        line-height: 46px;
+        padding: 0 15px;
+        border: 1px solid #eee;
+        border-radius: 12px;
+        background-color: #fff;
+        font-size: 14px;
+        color: #333;
+    }
+    .login-input .el-input__inner:focus {
+        border-color: #ff6633;
+        box-shadow: 0 0 0 3px rgba(255, 102, 51, .12);
+    }
+    .password-input {
+        margin-top: 14px;
+    }
+    .forgot-link {
+        text-align: right;
+        margin: 10px 2px 20px;
+        font-size: 13px;
+    }
+    .forgot-link a {
+        color: #ff6633;
+        text-decoration: none;
+    }
+    .login-form .login-btn {
+        width: 100%;
+        height: 48px;
+        padding: 0;
+        line-height: 48px;
+        border: none;
+        border-radius: 24px;
+        background: linear-gradient(90deg, #ff8a4c, #ff5a1f);
+        box-shadow: 0 8px 18px rgba(255, 102, 51, .28);
+        color: #fff;
+        font-size: 16px;
+        font-weight: 600;
+    }
+    .login-form .login-btn:hover,
+    .login-form .login-btn:focus {
+        background: linear-gradient(90deg, #ff9a63, #ff6a33);
+        color: #fff;
+    }
+    .login-form .login-btn.is-disabled,
+    .login-form .login-btn.is-disabled:hover,
+    .login-form .login-btn.is-disabled:focus {
+        background: #f0f0f0;
+        color: #b8b8b8;
+        box-shadow: none;
+    }
+    .login-switch {
+        margin-top: 18px;
+        text-align: center;
+        font-size: 13px;
+    }
+    .login-switch a {
+        color: #ff6633;
+        text-decoration: none;
+    }
+
+    .login-radio {
+        height: auto;
+        margin-top: auto;
+        padding: 18px 0 14px;
+        align-items: flex-start;
+        font-size: 12px;
+        line-height: 1.6;
+        color: #8c939d;
+    }
+    .login-radio a {
+        color: #ff6633;
+        text-decoration: none;
+    }
   </style>
 </head>
 <body>
@@ -34,18 +156,22 @@
   <div class="login-container">
     <div class="header">
       <div class="header-back-btn" @click="goBack"><i class="el-icon-arrow-left"></i></div>
-      <div class="header-title">密码登录&nbsp;&nbsp;&nbsp;</div>
+      <div class="header-title">密码登录</div>
     </div>
     <div class="content">
-      <div class="login-form">
-        <el-input placeholder="请输入手机号" v-model="form.phone">
-        </el-input>
-        <div style="height: 5px"></div>
-        <el-input placeholder="请输入密码" v-model="form.password" show-password>
-        </el-input>
-        <div style="text-align: center; color: #8c939d;margin: 5px 0"><a href="/password-reset.html">忘记密码</a></div>
-        <el-button @click="login" :disabled="lockRemaining > 0" style="width: 100%; background-color:#f63; color: #fff;">{{ loginText }}</el-button>
-        <div style="text-align: right; color:#333333; margin: 5px 0"><a href="/login.html">验证码登录</a></div>
+      <div class="login-main">
+        <div class="login-brand">
+          <div class="login-logo">寻好店</div>
+          <div class="login-welcome">欢迎回来</div>
+          <div class="login-sub">登录后继续探索身边的好店</div>
+        </div>
+        <div class="login-form">
+          <el-input class="login-input" placeholder="请输入手机号" v-model="form.phone" maxlength="11"></el-input>
+          <el-input class="login-input password-input" placeholder="请输入密码" v-model="form.password" show-password></el-input>
+          <div class="forgot-link"><a href="/password-reset.html">忘记密码</a></div>
+          <el-button class="login-btn" @click="login" :disabled="lockRemaining > 0">{{ loginText }}</el-button>
+          <div class="login-switch"><a href="/login.html">验证码登录</a></div>
+        </div>
       </div>
       <div class="login-radio">
         <div>
@@ -54,7 +180,7 @@
         </div>
         <div>我已阅读并同意
           <a href="javascript:void(0)">
-          《黑马点评用户服务协议》</a>、
+          《寻好店用户服务协议》</a>、
           <a href="javascript:void(0)">《隐私政策》</a>
           等，接受免除或者限制责任、诉讼管辖约定等粗体标示条款
         </div>

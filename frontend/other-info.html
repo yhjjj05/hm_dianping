@@ -4,7 +4,7 @@
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-  <title>黑马点评</title>
+  <title>寻好店</title>
   <!-- 引入样式 -->
   <link rel="stylesheet" href="./css/element.css">
   <link href="./css/main.css" rel="stylesheet">
@@ -24,14 +24,14 @@
           height: 90%;
       }
   </style>
-
+  <link href="./css/theme.css" rel="stylesheet">
 </head>
 
-<body>
+<body class="page-info page-other-info">
 <div id="app">
   <div class="header">
     <div class="header-back-btn" @click="goBack"><i class="el-icon-arrow-left"></i></div>
-    <div class="header-title">&nbsp;&nbsp;&nbsp;</div>
+    <div class="header-title">个人主页</div>
   </div>
   <div class="basic">
     <div class="basic-icon">
@@ -62,7 +62,7 @@
         </div>
       </el-tab-pane>
       <el-tab-pane label="共同关注" name="2">
-        <div>你们都关注了：</div>
+        <div class="common-tip">你们都关注了：</div>
         <div class="follow-info" v-for="u in commonFollows" :key="u.id">
           <div class="follow-info-icon" @click="toOtherInfo(u.id)">
             <img :src="u.icon || '/imgs/icons/default-icon.png'" alt="">

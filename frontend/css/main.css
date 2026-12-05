@@ -27,14 +27,8 @@ html,body,#app{
     position: absolute;
     bottom: 0;
 }
-.foot .add-btn {
-    width: 38px;
-    height: 38px;
-    box-shadow: 0 0 3px 2px rgba(0, 0, 0, 0.1);
-    border-radius: 18px;
-}
 .foot-box{
-    width: 20%;
+    flex: 1;
     color: #82848a;
     text-align: center;
 }
