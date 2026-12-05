@@ -90,6 +90,18 @@ public class BlogComments implements Serializable {
     private Boolean isLike;
 
     /**
+     * 该评论下的回复数（非表字段，查一级评论列表时填充）
+     */
+    @TableField(exist = false)
+    private Integer replyCount;
+
+    /**
+     * 被回复人的昵称（非表字段，查回复列表时填充，前端展示"回复 @xxx"）
+     */
+    @TableField(exist = false)
+    private String replyToNickName;
+
+    /**
      * 创建时间
      */
     private LocalDateTime createTime;

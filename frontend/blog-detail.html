@@ -88,13 +88,14 @@
         <div>网友评价 <span>（{{blog.comments || 0}}）</span></div>
       </div>
       <div class="comment-list">
-        <div class="comment-box" v-for="c in comments" :key="c.id">
+        <div class="comment-box" v-for="c in comments" :key="c.id" :class="{hidden: c.status}">
           <div class="comment-icon">
             <img :src="c.icon || '/imgs/icons/default-icon.png'" alt="">
           </div>
           <div class="comment-info">
             <div class="comment-user">
               {{c.nickName}}
+              <span class="comment-hidden-tag" v-if="c.status">已隐藏</span>
               <span class="comment-time">{{util.formatDateTime(c.createTime)}}</span>
             </div>
             <div class="comment-content">{{c.content}}</div>
@@ -103,6 +104,9 @@
                 <i class="el-icon-thumb"></i> {{c.liked || 0}}
               </span>
               <span class="comment-delete" v-if="user.id === c.userId" @click="deleteComment(c)">删除</span>
+              <span class="comment-hide" v-if="user.id === blog.userId" @click="toggleCommentVisible(c)">
+                {{c.status ? '恢复' : '隐藏'}}
+              </span>
             </div>
           </div>
         </div>
@@ -245,6 +249,18 @@
             this.$message.success("评论成功");
             this.blog.comments = (this.blog.comments || 0) + 1;
             this.queryComments(1);
+          })
+          .catch(e => this.$message.error(e))
+      },
+      toggleCommentVisible(c) {
+        // 传目标状态：当前隐藏(status=1)则恢复为可见(true)，当前可见则隐藏(false)
+        const visible = !!c.status;
+        axios.put("/blog-comments/" + c.id + "/visible/" + visible)
+          .then(() => {
+            c.status = !c.status;
+            // 隐藏/恢复对应笔记可见评论数 -1/+1
+            const delta = visible ? 1 : -1;
+            this.blog.comments = Math.max((this.blog.comments || 0) + delta, 0);
           })
           .catch(e => this.$message.error(e))
       },

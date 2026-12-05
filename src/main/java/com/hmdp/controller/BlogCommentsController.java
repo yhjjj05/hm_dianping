@@ -44,6 +44,16 @@ public class BlogCommentsController {
 
 
     /**
+     * 分页查询某条一级评论下的回复（楼中楼）
+     */
+    @GetMapping("/{id}/replies")
+    public Result queryReplies(@PathVariable("id") Long id,
+                               @RequestParam(value = "current", defaultValue = "1") Integer current) {
+        return blogCommentsService.queryReplies(id, current);
+    }
+
+
+    /**
      * 分页查询我发布的笔记收到的评论
      */
     @GetMapping("/received")
@@ -85,5 +95,15 @@ public class BlogCommentsController {
     @DeleteMapping("/{id}")
     public Result deleteComment(@PathVariable("id") Long id) {
         return blogCommentsService.deleteComment(id);
+    }
+
+
+    /**
+     * 设置评论可见性（只有笔记作者可以操作）
+     */
+    @PutMapping("/{id}/visible/{visible}")
+    public Result setCommentVisible(@PathVariable("id") Long id,
+                                    @PathVariable("visible") Boolean visible) {
+        return blogCommentsService.setCommentVisible(id, visible);
     }
 }

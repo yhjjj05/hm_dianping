@@ -289,3 +289,21 @@
     color: #ff6633;
     cursor: pointer;
 }
+
+/* 被笔记作者隐藏的评论：仅作者可见，置灰提示 */
+.comment-box.hidden {
+    opacity: 0.55;
+}
+.comment-user .comment-hidden-tag {
+    float: none;
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background-color: #999;
+    color: #fff;
+    font-size: 10px;
+}
+.comment-actions .comment-hide {
+    color: #ff6633;
+    cursor: pointer;
+}

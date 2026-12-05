@@ -18,6 +18,11 @@ public interface IBlogCommentsService extends IService<BlogComments> {
     Result queryCommentsByBlog(Long blogId, Integer current);
 
     /**
+     * 分页查询某条一级评论下的回复（时间正序，只返回正常状态）
+     */
+    Result queryReplies(Long parentId, Integer current);
+
+    /**
      * 分页查询我发布的笔记收到的评论（不含自己发的，最新在前）
      */
     Result queryReceivedComments(Integer current);
@@ -41,4 +46,9 @@ public interface IBlogCommentsService extends IService<BlogComments> {
      * 点赞 / 取消点赞评论（同一接口切换）
      */
     Result likeComment(Long id);
+
+    /**
+     * 设置评论可见性：只有笔记作者可以隐藏/恢复自己笔记下的评论
+     */
+    Result setCommentVisible(Long id, Boolean visible);
 }
