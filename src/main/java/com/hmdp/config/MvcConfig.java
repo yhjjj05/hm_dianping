@@ -25,6 +25,8 @@ public class MvcConfig implements WebMvcConfigurer {
                         "/voucher/list/**",
                         "/upload/**",
                         "/blog/hot",
+                        // 店铺评价列表：店铺详情页未登录也能看
+                        "/blog/of/shop",
                         "/user/code",
                         "/user/login",
                         // 忘记密码重置：未登录用户也要能访问，凭验证码证明手机号归属

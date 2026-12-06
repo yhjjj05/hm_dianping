@@ -2,6 +2,8 @@ package com.hmdp.pojo.dto;
 
 import lombok.Data;
 
+import javax.validation.constraints.Max;
+import javax.validation.constraints.Min;
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.NotEmpty;
 import javax.validation.constraints.NotNull;
@@ -29,6 +31,14 @@ public class BlogSubmitDTO {
     @NotEmpty(message = "请至少上传一张图片")
     @Size(max = 9, message = "最多上传 9 张图片")
     private List<@NotBlank(message = "图片信息无效") String> images;
+
+    /**
+     * 店铺评分，按星级乘 10 提交：10=1星，15=1.5星，…，50=5星
+     */
+    @NotNull(message = "请选择店铺评分")
+    @Min(value = 10, message = "评分范围为 1~5 星")
+    @Max(value = 50, message = "评分范围为 1~5 星")
+    private Integer rating;
 
     @NotNull(message = "店铺信息无效")
     @Positive(message = "店铺信息无效")

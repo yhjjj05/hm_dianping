@@ -64,6 +64,11 @@ public class Blog implements Serializable {
     private String content;
 
     /**
+     * 评分，1~5分，乘10保存
+     */
+    private Integer rating;
+
+    /**
      * 点赞数量
      */
     private Integer liked;

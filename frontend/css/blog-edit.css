@@ -99,6 +99,13 @@ textarea::placeholder {
     display: flex;
     justify-content: space-between;
 }
+.blog-rate {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 15px;
+    border-top: 1px solid #e6e6e8;
+}
 .shop-left {
     color: #111111;
     font-size: 14px;

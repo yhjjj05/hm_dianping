@@ -7,7 +7,7 @@
   <!-- 引入样式 -->
   <link rel="stylesheet" href="./css/element.css">
   <link href="./css/main.css" rel="stylesheet">
-  <link href="./css/blog-edit.css" rel="stylesheet">
+  <link href="./css/blog-edit.css?v=20261206" rel="stylesheet">
   <link href="./css/theme.css" rel="stylesheet">
 
   <style type="text/css">
@@ -41,6 +41,10 @@
   </div>
   <div class="blog-content">
     <textarea v-model="params.content" placeholder="最近打卡了什么地方，有什么新奇体验呢？"></textarea>
+  </div>
+  <div class="blog-rate">
+    <div class="shop-left">店铺评分</div>
+    <el-rate v-model="params.rating" allow-half :colors="['#ff6633', '#ff6633', '#ff6633']"></el-rate>
   </div>
   <div class="divider"></div>
   <div class="blog-shop" @click="showDialog=true">
@@ -107,7 +111,17 @@
         this.showDialog = false;
       },
       submitBlog() {
+        if (!this.selectedShop.id) {
+          this.$message.error("请选择关联商户");
+          return;
+        }
+        if (!this.params.rating || this.params.rating < 1) {
+          this.$message.error("请选择店铺评分");
+          return;
+        }
         let {...data} = this.params;
+        // el-rate 的星级（可能 4.5）乘 10，转成后端要求的 10~50 整数
+        data.rating = Math.round(this.params.rating * 10);
         data.images = this.fileList;
         data.shopId = this.selectedShop.id;
         axios.post("/blog", data)

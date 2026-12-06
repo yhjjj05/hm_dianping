@@ -21,6 +21,14 @@
     .liked{
 
     }
+    /* 空星沿用实心星图标再描边，和实心星保持同大小 */
+    .shop-basic .el-rate__icon.star-void {
+        color: transparent !important;
+        -webkit-text-stroke: 1px #cfcfcf;
+    }
+    .shop-basic .el-rate__decimal {
+        -webkit-text-stroke: 0;
+    }
   </style>
 </head>
 <body class="page-blog-detail">
@@ -63,9 +71,10 @@
       <div style="width: 80%">
         <div class="name">{{shop.name}}</div>
         <div>
-          <el-rate
-              v-model="shop.score/10">
-          </el-rate>
+          <el-rate :value="shop.score / 10" disabled allow-half
+                   :colors="['#f7ba2a', '#f7ba2a', '#f7ba2a']"
+                   :disabled-void-color="'#d8d8d8'"
+                   :disabled-void-icon-class="'el-icon-star-on star-void'"></el-rate>
         </div>
           <div class="shop-avg">￥{{shop.avgPrice}}/人</div>
       </div>

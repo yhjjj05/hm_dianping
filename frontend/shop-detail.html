@@ -7,7 +7,7 @@
   <!-- 引入样式 -->
   <link rel="stylesheet" href="./css/element.css">
 
-  <link href="./css/shop-detail.css" rel="stylesheet">
+  <link href="./css/shop-detail.css?v=20261206b" rel="stylesheet">
   <link href="./css/main.css" rel="stylesheet">
   <link href="./css/theme.css" rel="stylesheet">
 
@@ -33,7 +33,6 @@
       ></el-rate>
       <span>{{shop.comments}}条</span>
     </div>
-    <div class="shop-rate-info"> 口味:4.9  环境:4.8  服务:4.7 </div>
     <div class="shop-rank">
       <img src="/imgs/bd.png" width="63" height="20" alt="">
       <span>拱墅区好评榜第3名</span>
@@ -89,48 +88,35 @@
   <div class="shop-divider"></div>
   <div class="shop-comments">
     <div class="comments-head">
-      <div>网友评价 <span>（119）</span></div>
+      <div>网友评价 <span>（{{shop.comments || 0}}）</span></div>
       <div><i class="el-icon-arrow-right"></i></div>
     </div>
-    <div class="comment-tags">
-      <div class="tag">味道赞(19)</div>
-      <div class="tag">牛肉赞(16)</div>
-      <div class="tag">菜品不错(11)</div>
-      <div class="tag">回头客(4)</div>
-      <div class="tag">分量足(4)</div>
-      <div class="tag">停车方便(3)</div>
-      <div class="tag">海鲜棒(3)</div>
-      <div class="tag">饮品赞(3)</div>
-      <div class="tag">朋友聚餐(6)</div>
-    </div>
+    <div class="comment-empty" v-if="!blogs.length">还没有评价，去发一篇探店笔记吧~</div>
     <div class="comment-list">
-      <div class="comment-box" v-for="i in 3" :key="i">
+      <div class="comment-box" v-for="b in blogs" :key="b.id" @click="toBlog(b.id)">
         <div class="comment-icon">
-          <img src="https://p0.meituan.net/userheadpicbackend/57e44d6eba01aad0d8d711788f30a126549507.jpg%4048w_48h_1e_1c_1l%7Cwatermark%3D0" alt="">
+          <img :src="b.icon || '/imgs/icons/default-icon.png'" alt="">
         </div>
         <div class="comment-info">
-          <div class="comment-user">叶小乙 <span>Lv5</span></div>
-          <div style="display: flex;">
-            打分
-            <el-rate disabled v-model="4.5" ></el-rate>
+          <div class="comment-user">
+            <div class="comment-name">{{b.name}}</div>
           </div>
-          <div style="padding: 5px 0; font-size: 14px">
-            某平台上买的券，价格可以当工作餐吃，虽然价格便宜，但是这家店一点都没有...
+          <div class="comment-rate">
+            <el-rate :value="b.rating / 10" disabled allow-half
+                     :colors="['#f7ba2a', '#f7ba2a', '#f7ba2a']"
+                     :disabled-void-color="'#d8d8d8'"
+                     :disabled-void-icon-class="'el-icon-star-on star-void'"></el-rate>
           </div>
-          <div class="comment-images">
-            <img src="https://qcloud.dpfile.com/pc/6T7MfXzx7USPIkSy7jzm40qZSmlHUF2jd-FZUL6WpjE9byagjLlrseWxnl1LcbuSGybIjx5eX6WNgCPvcASYAw.jpg" alt="">
-            <img src="https://qcloud.dpfile.com/pc/sZ5q-zgglv4VXEWU71xCFjnLM_jUHq-ylq0GKivtrz3JksWQ1f7oBWZsxm1DWgcaGybIjx5eX6WNgCPvcASYAw.jpg" alt="">
-            <img src="https://qcloud.dpfile.com/pc/xZy6W4NwuRFchlOi43DVLPFsx7KWWvPqifE1JTe_jreqdsBYA9CFkeSm2ZlF0OVmGybIjx5eX6WNgCPvcASYAw.jpg" alt="">
-            <img src="https://qcloud.dpfile.com/pc/xZy6W4NwuRFchlOi43DVLPFsx7KWWvPqifE1JTe_jreqdsBYA9CFkeSm2ZlF0OVmGybIjx5eX6WNgCPvcASYAw.jpg" alt="">
+          <div class="comment-title">{{b.title}}</div>
+          <div class="comment-text">{{b.excerpt}}</div>
+          <div class="comment-images" v-if="b.imageList.length">
+            <img v-for="(img, i) in b.imageList.slice(0, 3)" :key="i" :src="img" alt="">
           </div>
-          <div>
-            浏览641 &nbsp;&nbsp;&nbsp;&nbsp;评论5
+          <div class="comment-foot">
+            <span>{{util.formatDateTime(b.createTime)}}</span>
+            <span>{{b.liked}} 赞 · {{b.comments || 0}} 评论</span>
           </div>
         </div>
-      </div>
-      <div style="display: flex; justify-content: space-between;padding: 15px 0; border-top: 1px solid #f1f1f1; margin-top: 10px;">
-        <div>查看全部119条评价</div>
-        <div><i class="el-icon-arrow-right"></i></div>
       </div>
     </div>
   </div>
@@ -151,7 +137,8 @@
     data: {
       util,
       shop: {},
-      vouchers: []
+      vouchers: [],
+      blogs: [] // 店铺评价（笔记）
     },
     created() {
       // 获取参数
@@ -160,6 +147,8 @@
       this.queryShopById(shopId);
       // 查询优惠券信息
       this.queryVoucher(shopId);
+      // 查询店铺评价
+      this.queryBlogs(shopId);
     },
     methods: {
       goBack() {
@@ -179,6 +168,22 @@
           this.vouchers = data;
         })
         .catch(this.$message.error)
+      },
+      queryBlogs(shopId) {
+        axios.get("/blog/of/shop?shopId=" + shopId)
+        .then(({data}) => {
+          this.blogs = data.map(b => {
+            // 图片在库里是逗号分隔的字符串，拆成数组给 v-for
+            b.imageList = b.images ? b.images.split(",") : [];
+            // 正文里可能有 <br/> 等 HTML，去掉标签后截成纯文本摘要
+            b.excerpt = (b.content || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+            return b;
+          });
+        })
+        .catch(this.$message.error)
+      },
+      toBlog(id) {
+        location.href = "/blog-detail.html?id=" + id;
       },
       formatTime(v){
         let b = new Date(v.beginTime);

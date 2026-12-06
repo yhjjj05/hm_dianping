@@ -99,6 +99,16 @@ public class BlogController {
         return blogService.queryBlogOfFollow(max, offset);
     }
 
+
+    /**
+     * 分页查询指定店铺的笔记（店铺评价），按发布时间倒序
+     */
+    @GetMapping("/of/shop")
+    public Result queryBlogByShopId(@RequestParam("shopId") Long shopId,
+                                    @RequestParam(value = "current", defaultValue = "1") Integer current) {
+        return blogService.queryBlogByShopId(shopId, current);
+    }
+
 }
 
 

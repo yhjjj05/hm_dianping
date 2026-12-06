@@ -74,11 +74,6 @@ public class Shop implements Serializable {
     private Long avgPrice;
 
     /**
-     * 销量
-     */
-    private Integer sold;
-
-    /**
      * 评论数量
      */
     private Integer comments;

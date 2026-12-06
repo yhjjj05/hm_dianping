@@ -299,13 +299,6 @@
 .comment-user {
     font-size: 14px;
 }
-.comment-user span {
-    font-size: 10px;
-    padding: 0 10px;
-    border-radius: 8px;
-    background-color: #f7b253;
-    color: white;
-}
 .comment-images {
     display: flex;
     width: 100%;
@@ -317,4 +310,47 @@
     width: 92px;
     border-radius: 5px;
     margin-right: 5px;
+}
+.comment-rate {
+    padding: 2px 0;
+}
+/* 空星沿用实心星图标再描边，保证和实心星大小完全一致 */
+.comment-rate .el-rate__icon.star-void {
+    color: transparent !important;
+    -webkit-text-stroke: 1px #cfcfcf;
+}
+.comment-rate .el-rate__decimal {
+    -webkit-text-stroke: 0;
+}
+.comment-name {
+    font-size: 14px;
+    font-weight: bold;
+}
+.comment-title {
+    font-size: 14px;
+    font-weight: bold;
+    color: #222;
+    padding: 4px 0 2px;
+}
+.comment-text {
+    font-size: 13px;
+    color: #666;
+    line-height: 20px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+.comment-foot {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #999;
+    padding-top: 6px;
+}
+.comment-empty {
+    padding: 20px 0;
+    text-align: center;
+    font-size: 13px;
+    color: #999;
 }

@@ -3,6 +3,7 @@ package com.hmdp.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.pojo.dto.BlogSubmitDTO;
 import com.hmdp.common.Result;
@@ -11,6 +12,7 @@ import com.hmdp.pojo.dto.UserDTO;
 import com.hmdp.pojo.entity.Blog;
 import com.hmdp.pojo.entity.BlogComments;
 import com.hmdp.pojo.entity.Follow;
+import com.hmdp.pojo.entity.Shop;
 import com.hmdp.pojo.entity.User;
 import com.hmdp.mapper.BlogMapper;
 import com.hmdp.service.*;
@@ -41,16 +43,19 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
     // 笔记（达人探店）功能：
     // 1. 发布笔记：DTO 注解校验字段、店铺必须存在、图片路径不超长 → 写 tb_blog；
-    //    再查作者粉丝，逐个 ZADD 到 feed:{followerId}（score=发布时间），
+    //    按笔记评分重算店铺的评价数（笔记数）和评分（星级均值），再查作者粉丝，
+    //    逐个 ZADD 到 feed:{followerId}（score=发布时间），
     //    顺手 removeRange 裁剪，每个收件箱只留最近 FEED_MAX_SIZE 条
     // 2. 笔记列表：我的笔记、指定用户的笔记（他人主页）、热门笔记，均分页查询；
     //    热门榜用 IN 批量查作者、pipeline 批量查点赞状态
     // 3. 笔记详情：不存在返回失败；作者被删时显示默认昵称头像
-    // 4. 删除笔记：只能删自己的，事务内删笔记和评论；提交后（afterCommit）
+    // 4. 删除笔记：只能删自己的，事务内删笔记和评论，并重算店铺统计；提交后（afterCommit）
     //    删除点赞集合，并从每个粉丝的 feed 里 ZREM 这条笔记
     // 5. 点赞 Top5：reverseRange 取最近点赞的 5 人，用 FIELD 保持顺序
     // 6. Feed 流：滚动分页读 feed:{userId}，返回 list + minTime/offset 两个游标；
     //    没有更多数据时也返回空 ScrollResult，前端统一按 list 判空
+    // 7. 店铺评价：按 shopId 分页查笔记（发布时间倒序），批量填充作者和点赞状态；
+    //    店铺的 comments/score 由发布、删除笔记时按 tb_blog 重算，缓存等到事务提交后再删
     //
     // 点赞流程：
     // 1. 取当前用户，拼出 key 和 member
@@ -117,6 +122,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
      * 发布探店笔记：字段格式校验由 BlogSubmitDTO 上的注解完成，这里只做业务校验并保存
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Result saveBlog(BlogSubmitDTO dto) {
         // 1.业务校验：店铺必须存在
         if (shopService.getById(dto.getShopId()) == null) {
@@ -135,37 +141,41 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         blog.setContent(dto.getContent());
         blog.setImages(images);
         blog.setShopId(dto.getShopId());
+        blog.setRating(dto.getRating());
 
         // 4.用户 id 由服务端填充，不接受客户端传入
         Long userId = UserHolder.getUser().getId();
         blog.setUserId(userId);
 
-        // 5.保存探店博文
+        // 5.保存探店笔记
         if (!save(blog)) {
             return Result.fail("发布失败，请稍后重试");
         }
 
-        // 6.查询笔记作者的粉丝（tb_follow 中 follow_user_id = 作者 的行，user_id 才是粉丝）
+        // 6.按新笔记重算店铺的评价数和评分
+        refreshShopStats(dto.getShopId());
+
+        // 7.查询笔记作者的粉丝（tb_follow 中 follow_user_id = 作者 的行，user_id 才是粉丝）
         List<Follow> followers = followService.query()
                 .eq("follow_user_id", userId)
                 .list();
 
-        // 7.推送笔记id给所有粉丝
+        // 8.推送笔记id给所有粉丝
         for (Follow follower : followers) {
-            // 7.1.获取粉丝id：行里的 user_id 是关注者
+            // 8.1.获取粉丝id：行里的 user_id 是关注者
             Long followerId = follower.getUserId();
             String feedKey = RedisConstants.FEED_KEY + followerId;
 
-            // 7.2.推送
+            // 8.2.推送
             stringRedisTemplate.opsForZSet().add(feedKey,
                     blog.getId().toString(), System.currentTimeMillis());
 
-            // 7.3.裁剪：只保留最近 FEED_MAX_SIZE 条
+            // 8.3.裁剪：只保留最近 FEED_MAX_SIZE 条
             // ZSet 按 score 升序排，0 是最旧的一条，-1 是最新的一条；0 到 -(N+1) 即"除最近 N 条外全删"
             stringRedisTemplate.opsForZSet().removeRange(feedKey, 0, -(FEED_MAX_SIZE + 1));
         }
 
-        // 8.返回id
+        // 9.返回id
         return Result.ok(blog.getId());
     }
 
@@ -190,6 +200,9 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         removeById(id);
         blogCommentsService.remove(new QueryWrapper<BlogComments>()
                 .eq("blog_id", id));
+
+        // 删除后按剩余笔记重算店铺的评价数和评分
+        refreshShopStats(blog.getShopId());
 
         // 查询笔记作者的粉丝
         List<Long> followerIds = followService.query()
@@ -227,6 +240,42 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         return Result.ok();
     }
 
+    /**
+     * 按 tb_blog 重算店铺的评价数（笔记数）和评分（星级均值），并让店铺缓存失效
+     */
+    private void refreshShopStats(Long shopId) {
+        shopService.update(new UpdateWrapper<Shop>()
+                .setSql("comments = (select count(*) from tb_blog where shop_id = " + shopId + ")")
+                .setSql("score = coalesce((select round(avg(rating)) from tb_blog where shop_id = "
+                        + shopId + "), 0)")
+                .eq("id", shopId));
+
+        evictShopCacheAfterCommit(shopId);
+    }
+
+    /**
+     * 事务提交后再删店铺缓存；没有事务时直接删
+     */
+    private void evictShopCacheAfterCommit(Long shopId) {
+        // 返回 true 说明当前代码正在一个@Transactional方法里
+        // refreshShopStats 刚刚用 update 改了 tb_shop，但事务还没提交，其他线程还看不到新值
+        // 如果这时候马上删缓存，别的请求查不到缓存就会回源读库，读到的还是提交前的旧comments/score
+        // 所以这里不立刻删，通过 registerSynchronization 注册一个回调，Spring 在事务 commit 成功之后才调用
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    try {
+                        stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + shopId);
+                    } catch (Exception e) {
+                        log.error("重算店铺统计后清理缓存失败，shopId={}", shopId, e);
+                    }
+                }
+            });
+        } else {
+            stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + shopId);
+        }
+    }
 
     /**
      * 分页查询当前登录用户的笔记
@@ -647,5 +696,29 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         r.setMinTime(minTime);
 
         return Result.ok(r);
+    }
+
+
+    /**
+     * 分页查询指定店铺的笔记（店铺评价），按发布时间倒序
+     */
+    @Override
+    public Result queryBlogByShopId(Long shopId, Integer current) {
+        if (shopId == null) {
+            return Result.fail("店铺 id 不能为空");
+        }
+
+        Page<Blog> page = query()
+                .eq("shop_id", shopId)
+                .orderByDesc("create_time")
+                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
+
+        List<Blog> records = page.getRecords();
+
+        // 批量填充作者信息和当前用户的点赞状态
+        fillBlogUserBatch(records);
+        fillBlogLikedBatch(records);
+
+        return Result.ok(records);
     }
 }
