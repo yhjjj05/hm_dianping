@@ -24,7 +24,7 @@
       <div class="message-info">
         <div class="message-user">{{c.nickName}}</div>
         <div class="message-content">{{c.content}}</div>
-        <div class="message-blog">评论了《{{c.blogTitle}}》</div>
+        <div class="message-blog">{{c.replyToMe ? '回复了你的评论' : '评论了《' + c.blogTitle + '》'}}</div>
         <div class="message-time">{{util.formatDateTime(c.createTime)}}</div>
       </div>
     </div>

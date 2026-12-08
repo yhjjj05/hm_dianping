@@ -23,17 +23,17 @@ public interface IBlogCommentsService extends IService<BlogComments> {
     Result queryReplies(Long parentId, Integer current);
 
     /**
-     * 分页查询我发布的笔记收到的评论（不含自己发的，最新在前）
+     * 分页查询我收到的消息：我笔记下的评论 + 别人对我评论的回复（不含自己发的，最新在前）
      */
-    Result queryReceivedComments(Integer current);
+    Result queryReceivedMessages(Integer current);
 
     /**
-     * 统计我发布的笔记收到的未读评论数（消息红点用）
+     * 统计我收到的未读消息数（消息红点用）
      */
     Result queryUnreadCount();
 
     /**
-     * 把我发布的笔记收到的评论全部标记为已读
+     * 把我收到的消息全部标记为已读
      */
     Result markAllReceivedRead();
 

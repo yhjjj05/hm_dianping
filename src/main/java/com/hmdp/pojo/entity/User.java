@@ -54,5 +54,9 @@ public class User implements Serializable {
      */
     private LocalDateTime updateTime;
 
+    /**
+     * 消息已读水位：id 大于它的评论算未读、
+     */
+    private Long notifyReadId;
 
 }

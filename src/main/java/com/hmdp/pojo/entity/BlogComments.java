@@ -46,6 +46,11 @@ public class BlogComments implements Serializable {
     private Long answerId;
 
     /**
+     * 被回复评论的作者
+     */
+    private Long replyUserId;
+
+    /**
      * 回复的内容
      */
     private String content;
@@ -59,11 +64,6 @@ public class BlogComments implements Serializable {
      * 状态，0：正常，1：禁止查看
      */
     private Boolean status;
-
-    /**
-     * 是否已读，0：未读，1：已读（仅笔记作者查看"收到的评论"时使用）
-     */
-    private Boolean isRead;
 
     /**
      * 评论人昵称（非表字段，查询时批量填充）
@@ -100,6 +100,12 @@ public class BlogComments implements Serializable {
      */
     @TableField(exist = false)
     private String replyToNickName;
+
+    /**
+     * 是否在回复我
+     */
+    @TableField(exist = false)
+    private Boolean replyToMe;
 
     /**
      * 创建时间

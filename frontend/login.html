@@ -67,10 +67,30 @@
         font-weight: 600;
         color: #222;
     }
-    .login-sub {
-        margin-top: 8px;
-        font-size: 12px;
-        color: #999;
+    .login-tabs {
+        display: flex;
+        width: 220px;
+        margin: 24px auto 0;
+        padding: 3px;
+        box-sizing: border-box;
+        border-radius: 12px;
+        background-color: #f5f5f5;
+    }
+    .login-tab {
+        flex: 1;
+        padding: 7px 0;
+        text-align: center;
+        font-size: 14px;
+        line-height: 20px;
+        color: #888;
+        text-decoration: none;
+        border-radius: 9px;
+    }
+    .login-tab.active {
+        background-color: #fff;
+        color: #ff6633;
+        font-weight: 500;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, .06);
     }
 
     .login-form {
@@ -79,10 +99,12 @@
     .field-row {
         display: flex;
         align-items: center;
-        margin-bottom: 14px;
+        /* 与密码登录页“忘记密码”占位对齐：10 + 18 + 20 = 48 */
+        margin-bottom: 48px;
     }
     .phone-input {
-        flex: 1;
+        width: 100%;
+        margin-bottom: 14px;
     }
     .field-row .code-btn {
         flex-shrink: 0;
@@ -125,47 +147,28 @@
         box-shadow: 0 0 0 3px rgba(255, 102, 51, .12);
     }
     .code-input {
-        margin-bottom: 22px;
+        flex: 1;
+        min-width: 0;
     }
     .login-form .login-btn {
-        width: 100%;
+        display: block;
+        width: 100px;
+        margin: 0 auto;
         height: 48px;
         padding: 0;
         line-height: 48px;
         border: none;
         border-radius: 24px;
-        background: linear-gradient(90deg, #ff8a4c, #ff5a1f);
-        box-shadow: 0 8px 18px rgba(255, 102, 51, .28);
+        background: #ff8a5c;
+        box-shadow: 0 6px 16px rgba(255, 138, 92, .22);
         color: #fff;
         font-size: 16px;
         font-weight: 600;
     }
     .login-form .login-btn:hover,
     .login-form .login-btn:focus {
-        background: linear-gradient(90deg, #ff9a63, #ff6a33);
+        background: #ff9d75;
         color: #fff;
-    }
-    .login-switch {
-        margin-top: 18px;
-        text-align: center;
-        font-size: 13px;
-    }
-    .login-switch a {
-        color: #ff6633;
-        text-decoration: none;
-    }
-
-    .login-radio {
-        height: auto;
-        padding: 18px 0 14px;
-        align-items: flex-start;
-        font-size: 12px;
-        line-height: 1.6;
-        color: #8c939d;
-    }
-    .login-radio a {
-        color: #ff6633;
-        text-decoration: none;
     }
   </style>
 </head>
@@ -174,35 +177,25 @@
   <div class="login-container">
     <div class="header">
       <div class="header-back-btn" @click="goBack" ><i class="el-icon-arrow-left"></i></div>
-      <div class="header-title">手机号码快捷登录</div>
+      <div class="header-title">快捷登录</div>
     </div>
     <div class="content">
       <div class="login-main">
         <div class="login-brand">
           <div class="login-logo">寻好店</div>
           <div class="login-welcome">欢迎来到寻好店</div>
-          <div class="login-sub">未注册的手机号验证后将自动创建账户</div>
+          <div class="login-tabs">
+            <a class="login-tab active" href="/login.html">快捷登录</a>
+            <a class="login-tab" href="/login2.html">密码登录</a>
+          </div>
         </div>
         <div class="login-form">
+          <el-input class="phone-input" placeholder="请输入手机号" v-model="form.phone" maxlength="11"></el-input>
           <div class="field-row">
-            <el-input class="phone-input" placeholder="请输入手机号" v-model="form.phone" maxlength="11"></el-input>
+            <el-input class="code-input" placeholder="请输入验证码" v-model="form.code" maxlength="6"></el-input>
             <el-button class="code-btn" :disabled="disabled" @click="sendCode">{{codeBtnMsg}}</el-button>
           </div>
-          <el-input class="code-input" placeholder="请输入验证码" v-model="form.code" maxlength="6"></el-input>
           <el-button class="login-btn" @click="login">登录</el-button>
-          <div class="login-switch"><a href="/login2.html">密码登录</a></div>
-        </div>
-      </div>
-      <div class="login-radio">
-        <div>
-          <input type="radio" name="readed" v-model="radio" value="1">
-          <label for="readed"></label>
-        </div>
-        <div>我已阅读并同意
-          <a href="javascript:void(0)">
-          《寻好店用户服务协议》</a>、
-          <a href="javascript:void(0)">《隐私政策》</a>
-          等，接受免除或者限制责任、诉讼管辖约定等粗体标示条款
         </div>
       </div>
     </div>
@@ -219,7 +212,6 @@
   const app = new Vue({
     el: "#app",
     data: {
-      radio: "1",
       disabled: false, // 发送短信按钮
       codeBtnMsg: "发送验证码", // 发送短信按钮提示
       form:{
@@ -227,10 +219,6 @@
     },
     methods: {
       login(){
-        if(!this.radio){
-          this.$message.error("请先确认阅读用户协议！");
-          return
-        }
         if(!this.form.phone || !this.form.code){
           this.$message.error("手机号和验证码不能为空！");
           return

@@ -130,6 +130,9 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
         Long parentId = 0L;
         Long answerId = 0L;
 
+        // 被回复评论的作者，一级评论为 0；消息查询靠它把回复推给被回复人
+        Long replyUserId = 0L;
+
         if (dto.getAnswerId() != null) {
             BlogComments target = getById(dto.getAnswerId());
 
@@ -147,6 +150,7 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
 
             parentId = target.getParentId() == 0 ? target.getId() : target.getParentId();
             answerId = target.getId();
+            replyUserId = target.getUserId();
         }
 
         BlogComments comment = new BlogComments()
@@ -154,11 +158,10 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
                 .setBlogId(dto.getBlogId())
                 .setParentId(parentId)
                 .setAnswerId(answerId)
+                .setReplyUserId(replyUserId)
                 .setContent(dto.getContent().trim())
                 .setLiked(0)
-                .setStatus(false)
-                // 自己给自己笔记发的评论/回复不需要消息提醒，直接算已读
-                .setIsRead(blog.getUserId().equals(userId));
+                .setStatus(false);
 
         if (!save(comment)) {
             return Result.fail("评论失败，请稍后重试");
@@ -323,39 +326,75 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
         });
     }
 
+
     /**
-     * 分页查询我发布的笔记收到的评论
+     * 分页查询我收到的消息：我笔记下的评论 + 别人对我评论的回复
      */
     @Override
-    public Result queryReceivedComments(Integer current) {
+    public Result queryReceivedMessages(Integer current) {
         Long userId = UserHolder.getUser().getId();
 
-        // 1. 查我发布的笔记，只要 id 和标题；没有笔记直接返回空页
+        // 1. 查我发布的笔记，只要 id
         // query内部固定用当前 Service 的 baseMapper，之前删笔记级联删评论，这里再反向注入 IBlogService 就循环依赖了
         List<Blog> myBlogs = blogMapper.selectList(new QueryWrapper<Blog>()
                 .eq("user_id", userId)
-                .select("id", "title"));
-        if (myBlogs.isEmpty()) {
+                .select("id"));
+
+        // 语义扩成"我收到的消息"后，没笔记不代表没消息：别人可能回复过我的评论。
+        // 只是判空，不需要把回复整行查出来，count 一下就够；自己回自己的不算
+        boolean hasReply = count(new QueryWrapper<BlogComments>()
+                .eq("reply_user_id", userId)
+                .ne("user_id", userId)) > 0;
+
+        if (myBlogs.isEmpty() && !hasReply) {
             return Result.ok(new PageResult<>(Collections.emptyList(), false));
         }
 
-        Map<Long, String> blogTitleMap = myBlogs.stream()
-                .collect(Collectors.toMap(Blog::getId, Blog::getTitle));
-        List<Long> blogIds = new ArrayList<>(blogTitleMap.keySet());
+        List<Long> blogIds = myBlogs.stream()
+                .map(Blog::getId)
+                .collect(Collectors.toList());
 
-        // 2. 这些笔记下别人发的评论；blog_id IN 会命中 idx_blog_time 索引
+        // 2. 消息两路：我笔记下的评论（blog_id IN，命中 idx_blog_time） + 别人对我评论的回复
         Page<BlogComments> page = query()
-                .in("blog_id", blogIds)
                 .ne("user_id", userId)
                 .eq("status", 0)
+                .and(w -> w.in(!blogIds.isEmpty(), "blog_id", blogIds)
+                        .or(!blogIds.isEmpty())
+                        .eq("reply_user_id", userId))
                 .orderByDesc("create_time")
                 .orderByDesc("id")
                 .page(new Page<>(normalizeCurrent(current), SystemConstants.MAX_PAGE_SIZE));
 
         List<BlogComments> records = page.getRecords();
-        fillCommentUserBatch(records, blogTitleMap);
+
+        // 回复消息的标记：消息页据此把"评论了《xx》"换成"回复了你"
+        records.forEach(c -> c.setReplyToMe(userId.equals(c.getReplyUserId())));
+
+        // 来源标题不能只按"我的笔记"取：被回复的消息都挂在别人的笔记下，
+        // 这里按本页实际出现的 blogId 统一补，两路都能拿到标题
+        fillCommentUserBatch(records, queryBlogTitleMap(records));
 
         return Result.ok(new PageResult<>(records, page.getCurrent() < page.getPages()));
+    }
+
+    /**
+     * 按这一页消息实际出现的 blogId 批量查来源笔记标题；没有消息返回空 Map
+     */
+    private Map<Long, String> queryBlogTitleMap(List<BlogComments> comments) {
+        if (comments.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        List<Long> blogIds = comments.stream()
+                .map(BlogComments::getBlogId)
+                .distinct()
+                .collect(Collectors.toList());
+
+        return blogMapper.selectList(new QueryWrapper<Blog>()
+                        .in("id", blogIds)
+                        .select("id", "title"))
+                .stream()
+                .collect(Collectors.toMap(Blog::getId, Blog::getTitle));
     }
 
     /**
@@ -428,22 +467,28 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
 
 
     /**
-     * 统计我发布的笔记收到的未读评论数（消息红点用）
+     * 统计我收到的未读消息数（消息红点用）
      */
     @Override
     public Result queryUnreadCount() {
         Long userId = UserHolder.getUser().getId();
 
-        List<Long> blogIds = queryMyBlogIds(userId);
-        if (blogIds.isEmpty()) {
-            return Result.ok(0L);
-        }
+        // 已读水位：id 大于它的评论算未读
+        User user = userService.getById(userId);
+        long notifyReadId = user == null || user.getNotifyReadId() == null
+                ? 0L : user.getNotifyReadId();
 
+        List<Long> blogIds = queryMyBlogIds(userId);
+
+        // 两路：我笔记下的评论 + 别人对我评论的回复
+        // blogIds 为空时不能拼 IN ()，所以 in / or 都加条件
         long total = count(new QueryWrapper<BlogComments>()
-                .in("blog_id", blogIds)
                 .ne("user_id", userId)
                 .eq("status", 0)
-                .eq("is_read", 0));
+                .and(w -> w.in(!blogIds.isEmpty(), "blog_id", blogIds)
+                        .or(!blogIds.isEmpty())
+                        .eq("reply_user_id", userId))
+                .gt("id", notifyReadId));
 
         return Result.ok(total);
     }
@@ -456,17 +501,12 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
     public Result markAllReceivedRead() {
         Long userId = UserHolder.getUser().getId();
 
-        List<Long> blogIds = queryMyBlogIds(userId);
-        if (blogIds.isEmpty()) {
-            return Result.ok();
-        }
-
-        update(new UpdateWrapper<BlogComments>()
-                .in("blog_id", blogIds)
-                .ne("user_id", userId)
-                .eq("status", 0)
-                .eq("is_read", 0)
-                .set("is_read", 1));
+        // 抬自己的水位——评论 id 大于水位的算未读，进过消息页 = 全读。
+        // 空表时 coalesce 兜底为 0，避免给 NOT NULL 列写 NULL
+        userService.update()
+                .setSql("notify_read_id = (select coalesce(max(id), 0) from tb_blog_comments)")
+                .eq("id", userId)
+                .update();
 
         return Result.ok();
     }

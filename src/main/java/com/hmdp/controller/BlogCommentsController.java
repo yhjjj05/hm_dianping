@@ -54,11 +54,11 @@ public class BlogCommentsController {
 
 
     /**
-     * 分页查询我发布的笔记收到的评论
+     * 分页查询我收到的消息：我笔记下的评论 + 别人对我评论的回复
      */
     @GetMapping("/received")
-    public Result queryReceivedComments(@RequestParam(value = "current", defaultValue = "1") Integer current) {
-        return blogCommentsService.queryReceivedComments(current);
+    public Result queryReceivedMessages(@RequestParam(value = "current", defaultValue = "1") Integer current) {
+        return blogCommentsService.queryReceivedMessages(current);
     }
 
 
