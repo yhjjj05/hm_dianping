@@ -60,7 +60,7 @@ public class ShopController {
 
 
     /**
-     * 根据商铺名称关键字分页查询商铺信息
+     * 根据关键字分页查询商铺：名称或商圈包含关键字即可
      */
     @GetMapping("/of/name")
     public Result queryShopByName(

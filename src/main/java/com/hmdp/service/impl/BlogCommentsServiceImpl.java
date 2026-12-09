@@ -43,23 +43,27 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
     // 评论功能：
     // 1. 发表评论：校验笔记存在；传了 answerId 就查被回复的评论，
     //    校验同笔记、未隐藏，归一出楼根 parent_id → 写入 tb_blog_comments，
+    //    同时落 reply_user_id（= 被回复评论的作者，一级评论为 0），
     //    同一事务内把 tb_blog.comments 原子 +1
     // 2. 笔记评论列表：只分页查一级评论（作者看全部、别人只看 status=0），
     //    批量补评论人昵称/头像、每楼回复数 replyCount、当前用户的点赞状态
     // 3. 楼中楼：按楼根分页查回复，时间正序；同样按作者过滤隐藏，
     //    补评论人、被回复人昵称（目标已删显示"该评论已删除"）、点赞状态
-    // 4. 收到的评论：先查我发布的笔记，再查这些笔记下别人发的评论，
-    //    批量补评论人信息和来源笔记标题
+    // 4. 收到的消息：两路 OR —— 我笔记下别人发的评论（blog_id IN）+
+    //    别人对我评论的回复（reply_user_id = 我）；过滤自己发的和隐藏的，
+    //    批量补评论人、来源笔记标题（按本页实际 blogId 查）和 replyToMe 标记
     // 5. 删除评论：只能删自己的；一级评论整楼删除（连同所有回复），
     //    按实际删除且"可见"的条数扣 tb_blog.comments，
     //    提交后（afterCommit）逐条删点赞集合
     // 6. 隐藏/恢复：只有笔记作者可操作，改 status 并同步 tb_blog.comments ±1
-    // 7. 未读红点：统计我笔记下别人发的未读评论数；进入消息页把收到的评论统一置为已读
+    // 7. 未读红点：收到集合中 id 大于我的已读水位（tb_user.notify_read_id）的条数；
+    //    进入消息页把水位抬到当前最大评论 id（整页已读），不再按条记 is_read
     //
     // 数据结构（楼中楼，只做两级）：
-    // 一级评论 parent_id = 0、answer_id = 0；
-    // 回复 parent_id = 楼根 id、answer_id = 被回复的那条；
-    // 回复的回复也挂同一楼根下，用 answer_id 区分"回复谁"
+    // 一级评论 parent_id = 0、answer_id = 0、reply_user_id = 0；
+    // 回复 parent_id = 楼根 id、answer_id = 被回复的那条、reply_user_id = 那条的作者；
+    // 回复的回复也挂同一楼根下，用 answer_id 区分"回复谁"；
+    // 已读状态按接收者记在 tb_user.notify_read_id 上（评论 id 全局自增，天然当水位）
     //
     // 点赞流程：
     // 1. 取当前用户，拼出 key 和 member

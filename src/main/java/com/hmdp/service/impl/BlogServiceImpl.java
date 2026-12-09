@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.pojo.dto.BlogSubmitDTO;
 import com.hmdp.common.Result;
+import com.hmdp.pojo.result.PageResult;
 import com.hmdp.pojo.result.ScrollResult;
 import com.hmdp.pojo.dto.UserDTO;
 import com.hmdp.pojo.entity.Blog;
@@ -277,6 +278,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         }
     }
 
+
     /**
      * 分页查询当前登录用户的笔记
      */
@@ -288,6 +290,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         // 根据用户查询
         Page<Blog> page = query()
                 .eq("user_id", user.getId())
+                .orderByDesc("create_time")
                 .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
 
         // 获取当前页数据
@@ -314,6 +317,33 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         fillBlogLikedBatch(records);
 
         return Result.ok(records);
+    }
+
+
+    /**
+     * 按关键字分页搜索笔记：标题或内容包含关键字，按发布时间倒序
+     */
+    @Override
+    public Result searchBlog(String keyword, Integer current) {
+        // 去首尾空白
+        String key = StrUtil.trim(keyword);
+        if (StrUtil.isBlank(key)) {
+            return Result.fail("请输入搜索内容");
+        }
+
+        int pageNo = (current == null || current < 1) ? 1 : current;
+        Page<Blog> page = query()
+                .like("title", key).or().like("content", key)
+                .orderByDesc("create_time")
+                .page(new Page<>(pageNo, SystemConstants.MAX_PAGE_SIZE));
+
+        List<Blog> records = page.getRecords();
+
+        // 批量填充作者信息和当前用户的点赞状态
+        fillBlogUserBatch(records);
+        fillBlogLikedBatch(records);
+
+        return Result.ok(new PageResult<>(records, page.getCurrent() < page.getPages()));
     }
 
     /**
@@ -617,6 +647,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
         Page<Blog> page = query()
                 .eq("user_id", userId)
+                .orderByDesc("create_time")
                 .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
 
         return Result.ok(page.getRecords());

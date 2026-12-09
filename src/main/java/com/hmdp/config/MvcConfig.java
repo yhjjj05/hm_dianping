@@ -25,6 +25,7 @@ public class MvcConfig implements WebMvcConfigurer {
                         "/voucher/list/**",
                         "/upload/**",
                         "/blog/hot",
+                        "/blog/search",
                         // 店铺评价列表：店铺详情页未登录也能看
                         "/blog/of/shop",
                         "/user/code",

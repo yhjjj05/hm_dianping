@@ -63,7 +63,7 @@
         <div class="city-select">杭州 <i class="el-icon-arrow-down"></i></div>
         <div class="search-input">
           <i class="el-icon-search" @click="queryShops"></i>
-          <input v-model="shopName" type="text" placeholder="搜索商户名称">
+          <input v-model="shopName" type="text" placeholder="搜索商户名称" @keyup.enter="queryShops">
         </div>
       </div>
       <div class="shop-list">
@@ -96,14 +96,24 @@
         selectedShop: {}, // 选中的商户
       }
     },
+    watch: {
+      // 边输边搜；清空关键字后回到全部商户
+      shopName() {
+        clearTimeout(this.searchTimer);
+        this.searchTimer = setTimeout(() => this.queryShops(), 300);
+      }
+    },
     created() {
+      this.searchTimer = null;
       this.checkLogin();
       this.queryShops();
     },
     methods: {
       queryShops() {
-        axios.get("/shop/of/name?name=" + this.shopName)
-          .then(({data}) => this.shops = data)
+        // 手动点放大镜/回车时清掉防抖定时器，避免重复请求
+        clearTimeout(this.searchTimer);
+        axios.get("/shop/of/name", {params: {name: this.shopName.trim()}})
+          .then(({data}) => this.shops = data.list || [])
           .catch(this.$message.error)
       },
       selectShop(s) {

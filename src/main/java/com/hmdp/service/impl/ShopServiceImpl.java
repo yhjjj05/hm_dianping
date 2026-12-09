@@ -563,15 +563,17 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
 
     /**
-     * 根据商铺名称关键字分页查询商铺信息
+     * 根据关键字分页查询商铺：名称或商圈包含关键字即可
      */
     @Override
     public Result queryShopByName(String name, Integer current) {
-        // 根据名称分页查询
+        int pageNo = (current == null || current < 1) ? 1 : current;
         Page<Shop> page = query()
-                .like(StrUtil.isNotBlank(name), "name", name)
-                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
-        // 返回数据
-        return Result.ok(page.getRecords());
+                .and(StrUtil.isNotBlank(name),
+                        w -> w.like("name", name).or().like("area", name))
+                .orderByAsc("id")
+                .page(new Page<>(pageNo, SystemConstants.MAX_PAGE_SIZE));
+
+        return Result.ok(new PageResult<>(page.getRecords(), page.getCurrent() < page.getPages()));
     }
 }

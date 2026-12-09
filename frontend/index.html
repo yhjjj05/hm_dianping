@@ -20,22 +20,28 @@
 <body class="page-index">
 <div id="app">
   <div class="search-bar">
-    <div class="city-btn">杭州 <i class="el-icon-arrow-down"></i></div>
-    <div class="search-input">
-      <el-input size="mini" placeholder="请输入商户名、地点">
-        <i slot="prefix" class="el-input__icon el-icon-search"></i>
-      </el-input>
+    <div class="header-left">
+      <div class="header-icon" v-show="!showSearch" @click="onSearchBtn"><i class="el-icon-search"></i></div>
+      <div class="header-search" v-show="showSearch">
+        <el-input ref="searchInput" size="mini" placeholder="搜索笔记"
+                  v-model="searchKey" @keyup.enter.native="doSearch">
+          <i slot="prefix" class="el-input__icon el-icon-search" @click="onSearchBtn"></i>
+        </el-input>
+      </div>
     </div>
-    <div class="header-icon" @click="toInfo"><i class="el-icon-user"></i></div>
+    <div class="header-title">寻好店</div>
+    <div class="header-actions">
+      <div class="header-icon" @click="toInfo"><i class="el-icon-user"></i></div>
+    </div>
   </div>
-  <div class="type-list">
+  <div class="type-list" v-show="!searchMode">
     <div class="type-box" v-for="t in types" :key="t.id" @click="toShopList(t.id, t.name)">
       <div class="type-view"><img :src="'/imgs/' + t.icon" alt=""></div>
       <div class="type-text">{{t.name}}</div>
     </div>
   </div>
-  <div class="blog-list" @scroll="onScroll">
-    <div class="blog-box" v-for="b in blogs" :key="b.id">
+  <div class="blog-list" @scroll="onScroll" :style="{height: searchMode ? '85%' : '60%'}">
+    <div class="blog-box" v-for="b in displayBlogs" :key="b.id">
       <div class="blog-img" @click="toBlogDetail(b)"><img :src="b.img" alt=""></div>
       <div class="blog-title">{{b.title}}</div>
       <div class="blog-foot">
@@ -48,6 +54,9 @@
           {{b.liked}}
         </div>
       </div>
+    </div>
+    <div class="search-empty" v-if="searchMode && searchFinished && searchBlogs.length === 0">
+      没有找到相关笔记
     </div>
   </div>
   <foot-bar :active-btn="1"></foot-bar>
@@ -67,6 +76,28 @@
       types: [], // 类型列表
       blogs: [], // 播客列表
       current: 1,// blog的页码
+      searchKey: "", // 搜索关键字
+      showSearch: false, // 是否展开搜索框
+      searchMode: false, // 是否处于笔记搜索模式（隐藏类型宫格，展示搜索结果）
+      searchBlogs: [], // 搜索结果
+      searchCurrent: 1, // 搜索结果页码
+      searchHasMore: true, // 搜索结果是否还有下一页
+      searchFinished: false, // 首屏搜索是否已返回（用于显示空状态）
+      searchRequestId: 0, // 搜索请求序号，用来丢弃过期响应
+    },
+    computed: {
+      // 热门流和搜索结果共用一套卡片模板
+      displayBlogs() {
+        return this.searchMode ? this.searchBlogs : this.blogs;
+      }
+    },
+    watch: {
+      // 搜索词被删空时立即还原热门流，不等回车
+      searchKey(val) {
+        if (this.searchMode && !val.trim()) {
+          this.restoreHotFeed();
+        }
+      }
     },
     created() {
       // 查询类型
@@ -76,6 +107,24 @@
     methods: {
       toInfo() {
         location.href = "/info.html"
+      },
+      onSearchBtn() {
+        // 没展开时先展开搜索框；已展开且没输入内容时收起，有内容则直接搜
+        if (!this.showSearch) {
+          this.showSearch = true;
+          this.$nextTick(() => this.$refs.searchInput && this.$refs.searchInput.focus());
+          return;
+        }
+        if (!this.searchKey.trim()) {
+          // 没输入内容：退出搜索回到热门流，否则只收起搜索框
+          if (this.searchMode) {
+            this.exitSearch();
+          } else {
+            this.showSearch = false;
+          }
+          return;
+        }
+        this.doSearch();
       },
       queryTypes() {
         axios.get("/shop-type/list")
@@ -123,15 +172,74 @@
         if (scrollTop + offsetHeight > scrollHeight && !this.isReachBottom) {
           this.isReachBottom = true
 
-          // 再次查询下一页数据
-          this.current++;
-          this.queryHotBlogsScroll();
+          if (this.searchMode) {
+            // 搜索结果翻页；没有更多就停住，避免空请求
+            if (this.searchHasMore) {
+              this.searchCurrent++;
+              this.querySearchBlogs();
+            }
+          } else {
+            // 热门笔记翻页
+            this.current++;
+            this.queryHotBlogsScroll();
+          }
         } else {
           this.isReachBottom = false
         }
       },
       toShopList(id, name) {
         location.href = "/shop-list.html?type=" + id + "&name=" + name
+      },
+      doSearch() {
+        let key = (this.searchKey || "").trim();
+        if (!key) {
+          if (this.searchMode) {
+            this.exitSearch();
+          } else {
+            this.$message.error("请输入搜索内容");
+          }
+          return;
+        }
+        // 原地切到搜索模式，重新从第一页查
+        this.searchMode = true;
+        this.searchBlogs = [];
+        this.searchCurrent = 1;
+        this.searchHasMore = true;
+        this.searchFinished = false;
+        this.isReachBottom = false;
+        this.querySearchBlogs();
+      },
+      querySearchBlogs() {
+        const requestId = ++this.searchRequestId;
+        axios.get("/blog/search", {
+          params: {keyword: this.searchKey.trim(), current: this.searchCurrent}
+        })
+          .then(({data}) => {
+            // 响应回来时已经退出搜索或发了新请求，丢弃过期结果
+            if (requestId !== this.searchRequestId || !this.searchMode) return;
+            const list = data.list || [];
+            list.forEach(b => b.img = b.images.split(",")[0]);
+            this.searchBlogs = this.searchBlogs.concat(list);
+            this.searchHasMore = !!data.hasMore;
+            this.searchFinished = true;
+          })
+          .catch(err => {
+            if (requestId !== this.searchRequestId) return;
+            this.searchFinished = true;
+            this.$message.error(err)
+          })
+      },
+      restoreHotFeed() {
+        this.searchRequestId++;
+        this.searchMode = false;
+        this.searchBlogs = [];
+        this.searchFinished = false;
+        this.isReachBottom = false;
+      },
+      exitSearch() {
+        this.restoreHotFeed();
+        this.searchKey = "";
+        this.showSearch = false;
       },
       toBlogDetail(b) {
         location.href = "/blog-detail.html?id=" + b.id

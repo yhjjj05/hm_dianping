@@ -54,6 +54,16 @@ public class BlogController {
 
 
     /**
+     * 根据关键字分页搜索笔记：标题或内容包含关键字，按发布时间倒序
+     */
+    @GetMapping("/search")
+    public Result searchBlog(@RequestParam(value = "keyword", required = false) String keyword,
+                             @RequestParam(value = "current", defaultValue = "1") Integer current) {
+        return blogService.searchBlog(keyword, current);
+    }
+
+
+    /**
      * 根据 id 查询笔记详情，不存在则返回失败，并填充作者昵称和头像
      */
     @GetMapping("/{id}")

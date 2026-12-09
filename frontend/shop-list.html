@@ -19,12 +19,15 @@
 <div id="app">
   <div class="header">
     <div class="header-back-btn" @click="goBack"><i class="el-icon-arrow-left"></i></div>
-    <div class="header-title">{{typeName}}</div>
-    <div class="header-search">
+    <div class="header-title" v-show="!showSearch">{{ mode === 'name' ? '搜索结果' : typeName }}</div>
+    <div class="header-search-input" v-show="showSearch">
+      <input v-model="keyword" type="text" placeholder="搜索商户名称" @keyup.enter="doSearch">
+    </div>
+    <div class="header-search" @click="onSearchBtn">
       <i class="el-icon-search"></i>
     </div>
   </div>
-  <div class="sort-bar">
+  <div class="sort-bar" v-show="mode === 'type'">
     <div class="sort-item">
       <el-dropdown trigger="click" @command="handleCommand">
       <span class="el-dropdown-link">
@@ -71,7 +74,7 @@
       </el-dropdown>
     </div>
   </div>
-  <div class="shop-list" @scroll="onScroll">
+  <div class="shop-list" @scroll="onScroll" :style="{height: mode === 'name' ? '93%' : '87%'}">
     <div class="shop-box" v-for="s in shops" :key="s.id" @click="toDetail(s.id)">
       <div class="shop-img"><img :src="s.images" alt=""></div>
       <div class="shop-info">
@@ -114,6 +117,11 @@
       hasMore: true, // 后端说还有没有下一页
       requestId: 0, // 每次查询递增，用来丢弃过期响应
       typeName: "",
+      entryTypeId: null, // 从类型页进来时记住类型；清空搜索时回到该类型
+      entryTypeName: "",
+      mode: "type", // type：按类型查；name：按关键字搜
+      keyword: util.getUrlParam("keyword"), // 搜索关键字
+      showSearch: false, // 是否展开搜索框
       params:{
         typeId: 0,
         current: 1,
@@ -123,13 +131,27 @@
         y: 30.334229 // 纬度
       }
     },
+    watch: {
+      // 搜索框展开后边输边查；清空关键字回到类型列表（从首页进来的则回到全量列表）
+      keyword() {
+        if (!this.showSearch) return;
+        clearTimeout(this.searchTimer);
+        this.searchTimer = setTimeout(() => this.applyKeyword(), 300);
+      }
+    },
     created() {
-      // 获取参数
-      this.params.typeId = util.getUrlParam("type");
-      this.typeName = util.getUrlParam("name");
-      // 查询类型
-      this.queryTypes();
-      // 查询商店
+      this.searchTimer = null;
+      // 带 keyword 参数就是搜索结果模式（允许为空：等于全量列表）；否则按类型查询
+      if (/[?&]keyword=/.test(location.search)) {
+        this.mode = "name";
+        this.showSearch = true;
+      } else {
+        this.params.typeId = util.getUrlParam("type");
+        this.typeName = util.getUrlParam("name");
+        this.entryTypeId = this.params.typeId;
+        this.entryTypeName = this.typeName;
+        this.queryTypes();
+      }
       this.queryShops();
     },
     methods: {
@@ -147,10 +169,14 @@
         // 每次请求发一个序号；响应回来时若已有更新的请求发出，说明它是过期响应，直接丢弃。
         // 否则切换排序/连点/首屏请求还没回来就切排序时，旧结果会被 concat 进来，出现重复 key。
         const requestId = ++this.requestId;
+        // 关键字模式按名称查，其余按类型查
+        const isNameMode = this.mode === "name";
+        const url = isNameMode ? "/shop/of/name" : "/shop/of/type";
         // 参数快照，避免异步期间 this.params 被 onScroll 改动
-        axios.get("/shop/of/type", {
-            params: {...this.params}
-          })
+        const params = isNameMode
+          ? {name: this.keyword.trim(), current: this.params.current}
+          : {...this.params};
+        axios.get(url, {params})
           .then(({data}) => {
             if (requestId !== this.requestId) return;
             if (!data || !data.list) {
@@ -168,6 +194,53 @@
       },
       handleCommand(t) {
         location.href = "/shop-list.html?type="+t.id+"&name="+t.name;
+      },
+      onSearchBtn() {
+        // 没展开时先展开搜索框，已展开时点放大镜直接搜
+        if (!this.showSearch) {
+          this.showSearch = true;
+          return;
+        }
+        this.doSearch();
+      },
+      doSearch() {
+        // 回车/点放大镜立即查，不再等防抖
+        this.applyKeyword();
+      },
+      applyKeyword() {
+        clearTimeout(this.searchTimer);
+        const key = (this.keyword || "").trim();
+        // 清空关键字：类型页回到类型列表，搜索页回到全量列表
+        if (!key) {
+          if (this.entryTypeId) {
+            // 本来就在类型列表，不必重新拉取
+            if (this.mode !== "type") this.showTypeList();
+          } else {
+            this.showSearchResult();
+          }
+          return;
+        }
+        // 有关键字：原地切到搜索结果，不跳页
+        this.showSearchResult();
+      },
+      showSearchResult() {
+        this.mode = "name";
+        // 地址栏同步关键字，刷新后仍是搜索结果模式
+        history.replaceState(null, "", "/shop-list.html?keyword=" + encodeURIComponent(this.keyword.trim()));
+        this.resetList();
+      },
+      showTypeList() {
+        this.mode = "type";
+        history.replaceState(null, "", "/shop-list.html?type=" + encodeURIComponent(this.entryTypeId)
+          + "&name=" + encodeURIComponent(this.entryTypeName || ""));
+        this.resetList();
+      },
+      resetList() {
+        this.params.current = 1;
+        this.shops = [];
+        this.hasMore = true;
+        this.isReachBottom = false;
+        this.queryShops();
       },
       sortAndQuery(sortBy, order) {
         this.params.sortBy = sortBy;
